@@ -1,6 +1,6 @@
 # Vinnu
 
-Vinnu is a desktop voice assistant for Windows and macOS. Speak or type in English, Hindi or Hinglish to open apps, navigate windows, take notes and complete supported desktop tasks.
+Vinnu is a desktop voice assistant for Windows and macOS. Speak or type in English, Hindi or telugu to open apps, navigate windows, take notes and complete supported desktop tasks.
 
 ## Download
 
