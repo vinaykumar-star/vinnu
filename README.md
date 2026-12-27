@@ -2,6 +2,16 @@
 
 Vinnu is a desktop voice assistant for Windows and macOS. Speak or type in English, Hindi or Hinglish to open apps, navigate windows, take notes and complete supported desktop tasks.
 
+## Download
+
+- [Windows installer (64-bit)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Windows-Setup.exe)
+- [Windows portable version (64-bit)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Windows-Portable.zip)
+- [macOS installer (Apple silicon)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Mac-AppleSilicon.dmg)
+- [All releases](https://github.com/vinaykumar-star/vinnu/releases)
+
+The macOS download currently supports Apple silicon Macs.
+The macOS build is not notarized, so macOS may ask you to approve it in **System Settings → Privacy & Security** the first time you open it.
+
 ## Run from source
 
 You need Node.js 22.13 or newer and Git.
