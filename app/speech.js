@@ -62,10 +62,32 @@ function suspicious(text, audio) {
     !audio.startsWith("data:audio/wav;base64,")
   )
     return false;
-  const header = Buffer.from(audio.slice(22, 86), "base64");
-  if (header.length < 44 || header.toString("ascii", 0, 4) !== "RIFF")
+  // A WAV may include LIST, JUNK or other chunks before its audio. Their
+  // sizes describe metadata, not the duration of the speech.
+  const bytes = Buffer.from(audio.slice(22), "base64");
+  if (
+    bytes.length < 44 ||
+    bytes.toString("ascii", 0, 4) !== "RIFF" ||
+    bytes.toString("ascii", 8, 12) !== "WAVE"
+  )
     return false;
-  const seconds = header.readUInt32LE(40) / header.readUInt32LE(28);
+  let rate = 0,
+    length = 0;
+  const limit = Math.min(bytes.length, 8 + bytes.readUInt32LE(4));
+  for (let offset = 12; offset + 8 <= limit;) {
+    const id = bytes.toString("ascii", offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (start + size > limit) return true;
+    if (id === "fmt " && size >= 16) rate = bytes.readUInt32LE(start + 8);
+    if (id === "data") {
+      length = size;
+      break;
+    }
+    offset = start + size + (size % 2);
+  }
+  if (!rate || !length) return true;
+  const seconds = length / rate;
   return seconds > 0 && words.length > Math.max(10, seconds * 8 + 2);
 }
 class Speech {

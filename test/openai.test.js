@@ -275,3 +275,28 @@ test("offline speech rejects unfamiliar requests without contacting a model", as
   assert.match(log.done[0], /Local command/);
   assert.deepEqual(log.acts, []);
 });
+
+test("metadata and odd-sized chunks do not cause a valid long command to be discarded", () => {
+  const { suspicious } = require("../app/speech");
+  const words =
+    "please select the option on the left and scroll down three screens";
+  const audio = Buffer.from(
+    wave(Buffer.alloc(4 * 32000), 16000).split(",")[1],
+    "base64",
+  );
+  const extra = Buffer.alloc(12);
+  extra.write("LIST");
+  extra.writeUInt32LE(3, 4);
+  const result = Buffer.concat([
+    audio.subarray(0, 36),
+    extra,
+    audio.subarray(36),
+  ]);
+  result.writeUInt32LE(result.length - 8, 4);
+  const clip = () => "data:audio/wav;base64," + result.toString("base64");
+  assert.equal(suspicious(words, clip()), false);
+  result.writeUInt32LE(3200, 52);
+  assert.equal(suspicious(words, clip()), true);
+  result.writeUInt32LE(0xffffffff, 40);
+  assert.equal(suspicious(words, clip()), true);
+});
