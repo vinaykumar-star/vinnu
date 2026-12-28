@@ -10,7 +10,7 @@ const project = join(__dirname, "..");
 const recipe = join(project, "packaging", "servers");
 const { platform, arch } = process;
 // These match electron-builder's ${os} and ${arch}.
-const os = { darwin: "mac", win32: "win" }[platform];
+const os = { darwin: "mac", win32: "win", linux: "linux" }[platform];
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 function run(program, args, cwd) {
   const { status, error } = spawnSync(program, args, {
@@ -50,7 +50,7 @@ const windows = [
 function compile({ name, source, target, flags, builds, output }) {
   const options = [
     ...shared,
-    ...(platform === "win32" ? windows : mac),
+    ...(platform === "win32" ? windows : platform === "darwin" ? mac : []),
     "-DVINNU_TARGET=" + target,
     "-DCMAKE_PROJECT_INCLUDE=" + join(recipe, "parent.cmake"),
     ...flags,
