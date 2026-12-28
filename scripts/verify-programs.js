@@ -6,11 +6,11 @@ const { program } = require("../app/on-device");
 
 // The programs beside the app are signed with it. Compare each whole folder, so
 // nothing left over from an earlier build can ship.
-function verifyPrograms(root, platform, digest = modelDigest) {
+function verifyPrograms(root, platform, digest = modelDigest, includeLlama = true) {
   const folders = {
     whisper: files(platform),
-    llama: [program(platform), "LICENSE"],
   };
+  if (includeLlama) folders.llama = [program(platform), "LICENSE"];
   for (const [name, expected] of Object.entries(folders)) {
     const dir = join(root, name);
     const found = existsSync(dir) ? readdirSync(dir) : [];

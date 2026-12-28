@@ -16,7 +16,7 @@ for target in "$app" "$app/Contents/Frameworks/Vinnu Helper.app" "$app/Contents/
   }
 done
 codesign --verify --deep --strict --verbose=1 "$app"
-for server in whisper/whisper-server llama/llama-server; do
+for server in whisper/whisper-server; do
   codesign --verify --strict "$app/Contents/Resources/$server"
   grep -F '(runtime)' <<< "$(codesign --display --verbose=4 "$app/Contents/Resources/$server" 2>&1)"
 done

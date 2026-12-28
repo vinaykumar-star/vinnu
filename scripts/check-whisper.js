@@ -24,7 +24,8 @@ const folder = path.resolve(
 );
 
 async function main() {
-  const res = await fetch(sample.url);
+  setTimeout(() => {console.error("Speech test timed out");process.exit(1)}, 360000).unref();
+  const res = await fetch(sample.url, {signal: AbortSignal.timeout(30000)});
   const data = Buffer.from(await res.arrayBuffer());
   assert.equal(createHash("sha256").update(data).digest("hex"), sample.sha256);
   const clip = "data:audio/wav;base64," + data.toString("base64");
@@ -35,12 +36,14 @@ async function main() {
     try {
       const { signal } = new AbortController();
       let start = performance.now();
+      console.log("Starting", program);
       const url = await server.start();
+      console.log("Ready", program);
       const startup = Math.round(performance.now() - start);
       // Anything that doesn't know the address must not reach the server.
       const root = new URL("/", url);
       for (const name of ["health", "inference", "load"])
-        assert.equal((await fetch(new URL(name, root))).status, 404);
+        assert.equal((await fetch(new URL(name, root), {signal: AbortSignal.timeout(10000)})).status, 404);
       start = performance.now();
       const text = await transcribe(clip, fetch, signal, "en");
       const elapsed = Math.round(performance.now() - start);
@@ -49,8 +52,11 @@ async function main() {
         `${program} started in ${startup} ms and transcribed 11 s in ${elapsed} ms`,
       );
       const child = server.child;
-      child.kill();
-      while (server.url) await delay(20);
+      child.kill("SIGKILL");
+      for (let wait = 0; server.url; wait++) {
+        assert(wait < 250, "Server did not exit after SIGKILL");
+        await delay(20);
+      }
       assert.match(await transcribe(clip, fetch, signal, "en"), /ask not/i);
       assert.notEqual(server.child.pid, child.pid);
     } finally {

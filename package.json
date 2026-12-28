@@ -1,9 +1,9 @@
 {
   "name": "vinnu",
   "productName": "Vinnu",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
-  "description": "Vinnu desktop voice assistant for Windows and macOS",
+  "description": "Vinnu desktop voice assistant for Windows, macOS and Linux",
   "author": "Aryabandhu and Yashu Developer",
   "main": "app/main.js",
   "scripts": {
@@ -37,7 +37,10 @@
     "assets": "node scripts/assets.js",
     "demo-previews": "node scripts/start.js scripts/demo-previews.js",
     "screenshots": "node scripts/start.js scripts/screenshots.js",
-    "costs": "node scripts/costs.js"
+    "costs": "node scripts/costs.js",
+    "predist:linux": "npm run whisper",
+    "prepack": "npm run whisper",
+    "predist": "npm run whisper"
   },
   "build": {
     "appId": "app.vinnu.desktop",
@@ -73,6 +76,17 @@
         "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/@koromix/koffi-win32-*/**",
         "!node_modules/@koromix/koffi-linux-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": "vendor/whisper/mac-${arch}",
+          "to": "whisper",
+          "filter": [
+            "whisper-server",
+            "ggml-base-q5_1.bin",
+            "LICENSE"
+          ]
+        }
       ]
     },
     "win": {
@@ -90,6 +104,18 @@
       "asarUnpack": [
         "app/*.ps1",
         "app/wake.json"
+      ],
+      "extraResources": [
+        {
+          "from": "vendor/whisper/win-${arch}",
+          "to": "whisper",
+          "filter": [
+            "whisper-server.exe",
+            "whisper-server-compat.exe",
+            "ggml-base-q5_1.bin",
+            "LICENSE"
+          ]
+        }
       ]
     },
     "icon": "assets/icon.png",
@@ -112,8 +138,16 @@
         "!node_modules/@koromix/**"
       ],
       "extraResources": [
-        "packaging/omarchy/vinnu.lua",
-        "assets/icon.png"
+        "assets/icon.png",
+        {
+          "from": "vendor/whisper/linux-${arch}",
+          "to": "whisper",
+          "filter": [
+            "whisper-server",
+            "ggml-base-q5_1.bin",
+            "LICENSE"
+          ]
+        }
       ]
     },
     "artifactName": "Vinnu-${version}-${os}-${arch}.${ext}",

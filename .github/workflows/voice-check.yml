@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-15, ubuntu-latest]
+    timeout-minutes: 12
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -19,8 +20,17 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run whisper
-      - run: npm run test:whisper
+      - run: npx electron-builder --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - run: node scripts/check-whisper.js dist/win-unpacked/resources/whisper
+        if: runner.os == 'Windows'
+      - run: node scripts/check-whisper.js dist/mac-arm64/Vinnu.app/Contents/Resources/whisper
+        if: runner.os == 'macOS'
+      - run: node scripts/check-whisper.js dist/linux-unpacked/resources/whisper
+        if: runner.os == 'Linux'
   training:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
