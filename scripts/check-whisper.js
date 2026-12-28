@@ -24,8 +24,11 @@ const folder = path.resolve(
 );
 
 async function main() {
-  setTimeout(() => {console.error("Speech test timed out");process.exit(1)}, 360000).unref();
-  const res = await fetch(sample.url, {signal: AbortSignal.timeout(30000)});
+  setTimeout(() => {
+    console.error("Speech test timed out");
+    process.exit(1);
+  }, 360000).unref();
+  const res = await fetch(sample.url, { signal: AbortSignal.timeout(30000) });
   const data = Buffer.from(await res.arrayBuffer());
   assert.equal(createHash("sha256").update(data).digest("hex"), sample.sha256);
   const clip = "data:audio/wav;base64," + data.toString("base64");
@@ -43,9 +46,29 @@ async function main() {
       // Anything that doesn't know the address must not reach the server.
       const root = new URL("/", url);
       for (const name of ["health", "inference", "load"])
-        assert.equal((await fetch(new URL(name, root), {signal: AbortSignal.timeout(10000)})).status, 404);
+        assert.equal(
+          (
+            await fetch(new URL(name, root), {
+              signal: AbortSignal.timeout(10000),
+            })
+          ).status,
+          404,
+        );
       start = performance.now();
-      const text = await transcribe(clip, fetch, signal, "en");
+      // Follow the exact path used by an OpenAI text and vision model.
+      const { OpenAI } = require("../app/openai");
+      const client = new OpenAI(
+        "unused",
+        { model: "gpt-6.1-terra", language: "en" },
+        (target, init) => {
+          assert.equal(target, url + "/inference");
+          assert.equal(init.headers?.Authorization, undefined);
+          return fetch(target, init);
+        },
+      );
+      await client.voiceReady();
+      const text = await client.speech.transcript(clip, signal);
+      client.close();
       const elapsed = Math.round(performance.now() - start);
       assert.match(text, /ask not what your country can do for you/i);
       console.log(

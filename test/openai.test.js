@@ -165,3 +165,113 @@ test("OpenAI and Google only get the words, never the recording", async () => {
     assert(!sent[0].includes("YXVkaW8="));
   }
 });
+
+const { wave } = require("../app/speech");
+const { usePackagedWhisper } = require("../app/local-services");
+const clip = wave(Buffer.alloc(32000, 8), 16000);
+test("Terra uses packaged speech by default, with no API key or frame sent to Whisper", async (t) => {
+  const url = "http://127.0.0.1:8178/secret";
+  usePackagedWhisper({ start: async () => url });
+  t.after(() => usePackagedWhisper(null));
+  const calls = [];
+  const { bot, log } = client(
+    async (target, init) => {
+      calls.push(target);
+      assert.equal(init.headers, undefined);
+      return Response.json({ text: "scroll down." });
+    },
+    { model: "gpt-6.1-terra", language: "en" },
+  );
+  await bot.voiceReady();
+  await bot.ask(null, clip);
+  assert.deepEqual(log.errors, []);
+  assert.deepEqual(calls, [url + "/inference"]);
+  assert.equal(log.acts[0][0].action, "scroll");
+});
+test("opt-in cloud dictation sends just one complete clip then sends only text and image to Terra", async (t) => {
+  usePackagedWhisper({ incomplete: true });
+  t.after(() => usePackagedWhisper(null));
+  const requests = [];
+  const { bot, log } = client(
+    async (url, init) => {
+      requests.push(url);
+      assert.equal(init.redirect, "error");
+      assert.equal(init.headers.Authorization, "Bearer synthetic");
+      if (requests.length === 1) {
+        assert.equal(init.body.get("model"), "gpt-transcribe");
+        assert.equal(init.body.get("file").type, "audio/wav");
+        return Response.json({ text: "Describe the two panels on my screen" });
+      }
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, "gpt-6.1-terra");
+      assert.equal(
+        body.input[0].content[0].text,
+        "Describe the two panels on my screen",
+      );
+      assert.doesNotMatch(init.body, /data:audio/);
+      return stream(completed(message("Panels")));
+    },
+    { model: "gpt-6.1-terra", openaiAudio: true },
+  );
+  await bot.voiceReady();
+  for (let i = 0; i < 50; i++) bot.audio(Buffer.alloc(640, 8));
+  for (let i = 0; i < 36; i++) bot.audio(Buffer.alloc(640));
+  assert.equal(requests.length, 0);
+  for (let i = 0; i < 5; i++) bot.audio(Buffer.alloc(640));
+  for (let i = 0; i < 40 && !log.done.length && !log.errors.length; i++)
+    await new Promise((r) => setImmediate(r));
+  assert.deepEqual(log.errors, []);
+  assert.deepEqual(log.done, ["Panels"]);
+  assert.deepEqual(requests, [
+    "https://api.openai.com/v1/audio/transcriptions",
+    "https://api.openai.com/v1/responses",
+  ]);
+});
+test("transcription denials cannot leak responses, retry or act", async () => {
+  for (const status of [401, 403, 404, 429, 500]) {
+    let count = 0;
+    const { bot, log } = client(
+      async () => {
+        count++;
+        return new Response("sensitive backend message", { status });
+      },
+      { openaiAudio: true },
+    );
+    await bot.ask(null, clip);
+    assert.equal(count, 1);
+    assert.match(log.errors[0], /offline speech/);
+    assert.doesNotMatch(log.errors[0], /sensitive/);
+    assert.deepEqual(log.acts, []);
+  }
+});
+test("a stop transcript or cancellation before transcription ends never acts", async () => {
+  for (const cancel of [false, true]) {
+    let stopped = false;
+    const { bot, log } = client(
+      async () => {
+        if (cancel) bot.close();
+        return Response.json({ text: cancel ? "scroll down" : "Stop." });
+      },
+      { openaiAudio: true, stopVoice: () => (stopped = true) },
+    );
+    await bot.ask(null, clip);
+    assert.equal(stopped, !cancel);
+    assert.deepEqual(log.acts, []);
+    assert.deepEqual(log.errors, []);
+  }
+});
+test("offline speech rejects unfamiliar requests without contacting a model", async () => {
+  let count = 0;
+  const { bot, log } = client(
+    async (url) => {
+      assert.ok(url.startsWith("http://127.0.0.1:"));
+      count++;
+      return Response.json({ text: "Compare the two features" });
+    },
+    { offlineCommands: true, language: "en" },
+  );
+  await bot.ask(null, clip);
+  assert.equal(count, 1);
+  assert.match(log.done[0], /Local command/);
+  assert.deepEqual(log.acts, []);
+});

@@ -61,7 +61,10 @@ const script = (name) =>
     .replace("app.asar" + path.sep, "app.asar.unpacked" + path.sep);
 const windows = process.platform === "win32";
 // The offline Freefall test needs the developer's Python environment.
-const labPython = path.resolve(__dirname, "../../.vinnu-env/Scripts/python.exe");
+const labPython = path.resolve(
+  __dirname,
+  "../../.vinnu-env/Scripts/python.exe",
+);
 function start(adapter) {
   const { nativeTheme } = require("electron");
   const themePath = path.join(app.getPath("userData"), "vinnu-theme.txt");
@@ -225,7 +228,7 @@ function start(adapter) {
             w.isDestroyed() ||
             adapter.state().active ||
             (!startLive && listener !== child) ||
-            (startLive && !adapter.state().direct)
+            (startLive && !adapter.state().aiVoice)
           )
             return;
           await adapter.dispatch(
@@ -563,6 +566,13 @@ function start(adapter) {
     }
     return "blocked";
   }
+  let practice, preview, guideSession, expiration;
+  function clearGuide() {
+    clearTimeout(expiration);
+    guideSession?.abort();
+    guideSession = preview = null;
+    if (!w.isDestroyed()) w.webContents.send("vinnu:guide-clear");
+  }
   ipcMain.handle("vinnu:action", async (e, op, data) => {
     if (
       w.isDestroyed() ||
@@ -571,6 +581,78 @@ function start(adapter) {
     )
       return;
     if (op === "state") return state();
+    if (op === "clearGuide") return clearGuide();
+    if (op === "bridge" && w.isFocused() && typeof data === "boolean") {
+      if (data && (adapter.state().active || occupied() || listener))
+        return "Stop the current task and wake listening first.";
+      await adapter.bridge(data);
+      return state();
+    }
+    if (op === "practice" && w.isFocused()) {
+      if (practice && !practice.isDestroyed()) return void practice.focus();
+      practice = new BrowserWindow({
+        width: 890,
+        height: 710,
+        minWidth: 520,
+        minHeight: 500,
+        title: "Vinnu practice",
+        autoHideMenuBar: true,
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      practice.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      practice.webContents.on("will-navigate", (e) => e.preventDefault());
+      await practice.loadFile(path.join(__dirname, "practice.html"));
+      return;
+    }
+    if (op === "preview" || op === "guide") {
+      if (!w.isFocused() || adapter.state().active || occupied() || listener)
+        return { error: "Stop voice, wake listening and active tasks first." };
+      if (op === "preview") {
+        clearGuide();
+        const controller = (guideSession = new AbortController());
+        try {
+          const image = await adapter.preview(w, controller.signal);
+          controller.signal.throwIfAborted();
+          if (image.isEmpty()) throw Error("Empty preview");
+          preview = image;
+          expiration = setTimeout(clearGuide, 120000);
+          return { frame: image.toDataURL() };
+        } catch {
+          if (controller === guideSession) clearGuide();
+          return {
+            error:
+              "Could not capture the primary screen. Check screen sharing permission.",
+          };
+        }
+      }
+      if (!preview || !guideSession)
+        return { error: "Capture a new preview first." };
+      const image = preview,
+        session = guideSession;
+      preview = null;
+      try {
+        return { answer: await adapter.guide(image, data, session.signal) };
+      } catch (e) {
+        return {
+          error:
+            /^(OpenAI could not answer|Check the question|Select a larger|Connect OpenAI|Incomplete guide|No guidance)/.test(
+              e.message,
+            )
+              ? e.message
+              : "Guide request stopped or connection unavailable.",
+        };
+      } finally {
+        if (guideSession === session) clearGuide();
+      }
+    }
+    if ((op === "snooze" || op === "skip") && w.isFocused()) {
+      adapter.deferUpdate(data, op === "skip");
+      return state();
+    }
     if (windows && w.isFocused() && ["micPrivacy", "micSound"].includes(op)) {
       await shell.openExternal(
         op === "micPrivacy"
@@ -603,6 +685,7 @@ function start(adapter) {
         "shareDesktop",
         "chatAudio",
         "deepseekAudio",
+        "openaiAudio",
         "deepseekMode",
         "shareControls",
         "micDevice",
@@ -681,8 +764,8 @@ function start(adapter) {
         return;
       }
       const cloud = data === "live";
-      if (cloud && !adapter.state().direct)
-        return "Connect a direct voice provider first.";
+      if (cloud && !adapter.state().aiVoice)
+        return "Enable voice and connect a supported model first.";
       if (speaker) {
         speaker.kill();
         speaker = null;
@@ -704,7 +787,10 @@ function start(adapter) {
         speaker = null;
       }
       // On a Mac, dictate() only says that Windows dictation isn't there.
-      if (dictationFor(op, adapter.state().direct)) {
+      const session = adapter.state();
+      if (op === "voice" && !session.voiceEnabled)
+        return "Enable voice in Voice settings first.";
+      if (dictationFor(op, session.direct || session.packagedSpeech)) {
         dictate();
         return;
       }
@@ -757,6 +843,7 @@ function start(adapter) {
     show,
     speakReply,
     web,
+    clearGuide,
     window: w,
     occupied,
     acknowledge: () => chime("complete"),

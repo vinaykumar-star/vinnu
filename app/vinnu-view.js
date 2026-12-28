@@ -81,6 +81,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => stopMicCheck());
 function tab(id) {
+  if (id !== "guide" && !$("guide").hidden) clearSelection(true);
   if (id !== "voice") stopMicCheck();
   else refreshMicrophones();
   for (const s of all("section")) s.hidden = s.id !== id;
@@ -120,6 +121,8 @@ function paintUpdate(d) {
   button.disabled = ["checking", "downloading", "installing"].includes(phase);
   button.classList.toggle("new", !!version && !button.disabled);
   const titles = {
+    snoozed: "Snoozed for 24 hours",
+    skipped: "Version skipped",
     current: "Up to date",
     offline: "Could not connect",
     retry: "Update failed",
@@ -140,6 +143,8 @@ function paintUpdate(d) {
     retry: "Click to retry the installation.",
     manual: "Click to open the release page.",
   };
+  $("deferrals").hidden =
+    !version || !["available", "manual", "retry"].includes(phase);
   $("release").textContent = titles[phase] || label;
   $("updatePercent").textContent = downloading ? percent + "%" : "";
   $("updateBar").hidden = !downloading;
@@ -158,6 +163,19 @@ $("upgrade").onclick = () => {
 $("daily").onchange = () => action("daily", $("daily").checked);
 function paint(d) {
   paintUpdate(d);
+  $("bridge").textContent = d.bridge
+    ? "End bridge session"
+    : "Enable for 10 minutes";
+  $("bridgeStatus").textContent = d.bridge
+    ? "Start your Node.js MCP client with this configuration. Access ends at " +
+      new Date(d.bridge.expires).toLocaleTimeString() +
+      "."
+    : "Off";
+  $("bridgeConfig").hidden = $("copyBridge").hidden = !d.bridge;
+  $("bridgeConfig").textContent = d.bridge?.config || "";
+  $("preview").disabled = !!d.active;
+  updateGuideButton(d);
+
   if (d.studio) paintTasks(d.studio);
   const plan = d.planProgress;
   $("taskPlan").hidden = !plan;
@@ -243,11 +261,15 @@ function paint(d) {
   $("detail").textContent = d.configured
     ? (d.model || "Default model") +
       " · " +
-      (d.direct
-        ? d.deepseekAudio
-          ? "DeepSeek voice transcription"
-          : "Direct voice available"
-        : "Text and screenshots · Local dictation")
+      (d.openaiAudio
+        ? "OpenAI transcription"
+        : d.direct
+          ? d.deepseekAudio
+            ? "DeepSeek voice transcription"
+            : "Direct voice available"
+          : d.packagedSpeech
+            ? "On-device speech · Whisper"
+            : "Text and screenshots · Local dictation")
     : "No API key required for built-in commands.";
   $("hotkey").textContent = d.shortcut || "Use the sidebar";
   for (const button of all('[data-op="bar"]')) {
@@ -255,11 +277,11 @@ function paint(d) {
     button.title = d.barVisible ? "Hide floating bar" : "Show floating bar";
   }
   $("review").textContent =
-    "Approvals: " +
+    "Approvals · " +
     ({
-      all: "Clicks & keys",
+      all: "Ask every time for clicks and keys",
       clicks: "Clicks",
-      never: "Never (hands-free)",
+      never: "Hands-free for routine actions",
       matters: "Sensitive actions",
     }[d.review] || "Settings");
   $("hands").hidden = d.review !== "never";
@@ -296,6 +318,14 @@ function paint(d) {
     ? "Stop listening and finish the current task first."
     : "";
   $("chatAudioOption").hidden = d.provider !== "chatgpt";
+  $("openaiAudioOption").hidden = d.provider !== "openai";
+  $("openaiAudio").disabled = occupied;
+  $("openaiAudio").checked = !!d.openaiAudio;
+  $("openaiAudioHint").textContent = d.openaiAudio
+    ? "OpenAI transcribes speech. Your selected model handles the task."
+    : d.packagedSpeech
+      ? "Whisper is bundled and runs locally."
+      : "Local speech needs a working Whisper installation.";
   $("deepseekAudioOption").hidden = d.provider !== "deepseek";
   $("deepseekAudio").disabled = occupied;
   $("deepseekAudio").checked = !!d.deepseekAudio;
@@ -358,7 +388,9 @@ function paint(d) {
       : lab
         ? "Scripted offline session"
         : d.voice
-          ? "Voice and screen sharing active"
+          ? d.configured
+            ? "Voice and screen sharing active"
+            : "Local commands · voice on"
           : dictating
             ? "Speak one English command."
             : d.wake === "awake"
@@ -379,7 +411,11 @@ function paint(d) {
     ? "Start voice and share screen with " + micModel
     : d.direct
       ? "Start AI voice and share screen"
-      : "Dictate one English command";
+      : d.packagedSpeech
+        ? d.configured
+          ? "Start local speech and share the screen with your provider"
+          : "Start local voice commands"
+        : "Dictate one English command";
   if (micModel && micModel !== d.model)
     $("detail").textContent = "Text: " + d.model + " · Voice: " + micModel;
   for (const b of all("[data-start]"))
@@ -420,11 +456,166 @@ async function action(op, data) {
     return false;
   }
 }
+const guideCanvas = $("guideCanvas"),
+  guideContext = guideCanvas.getContext("2d");
+let area,
+  startPoint,
+  previewImage,
+  guideGeneration = 0;
+function updateGuideButton(d = current) {
+  $("askGuide").disabled =
+    !area ||
+    !previewImage ||
+    d.provider !== "openai" ||
+    !!d.active ||
+    !$("question").value.trim();
+}
+function clearSelection(removeAnswer = false) {
+  guideCanvas.hidden = $("clearGuide").hidden = true;
+  guideCanvas.width = guideCanvas.height = 0;
+  previewImage = area = startPoint = null;
+  $("guideStatus").textContent = "";
+  if (removeAnswer) {
+    guideGeneration++;
+    $("guideAnswer").textContent = $("question").value = "";
+    pilot.send("clearGuide").catch(() => {});
+  }
+  updateGuideButton();
+}
+pilot.onGuideClear(() => clearSelection());
+$("clearGuide").onclick = () => clearSelection(true);
+$("question").oninput = () => updateGuideButton();
+$("preview").onclick = async () => {
+  stopMicCheck();
+  const id = ++guideGeneration;
+  $("guideAnswer").textContent = "";
+  $("preview").disabled = true;
+  try {
+    const reply = await pilot.send("preview");
+    if (id !== guideGeneration || $("guide").hidden) return;
+    if (!reply?.frame) {
+      $("guideStatus").textContent = reply?.error || "No preview available.";
+      return;
+    }
+    const image = new Image();
+    image.src = reply.frame;
+    await image.decode();
+    if (id !== guideGeneration || $("guide").hidden) return;
+    previewImage = image;
+    area = startPoint = null;
+    guideCanvas.width = image.naturalWidth;
+    guideCanvas.height = image.naturalHeight;
+    guideContext.drawImage(image, 0, 0);
+    guideCanvas.hidden = $("clearGuide").hidden = false;
+    $("guideStatus").textContent =
+      "Drag to select a region. Preview expires in 2 minutes." +
+      (current.provider === "openai" ? "" : " Connect OpenAI to ask.");
+    updateGuideButton();
+  } catch {
+    toast("Preview unavailable.");
+  } finally {
+    $("preview").disabled = !!current.active;
+  }
+};
+function positionOnImage(e) {
+  const r = guideCanvas.getBoundingClientRect();
+  return {
+    x: Math.max(
+      0,
+      Math.min(
+        guideCanvas.width,
+        Math.round(((e.clientX - r.left) * guideCanvas.width) / r.width),
+      ),
+    ),
+    y: Math.max(
+      0,
+      Math.min(
+        guideCanvas.height,
+        Math.round(((e.clientY - r.top) * guideCanvas.height) / r.height),
+      ),
+    ),
+  };
+}
+guideCanvas.onpointerdown = (e) => {
+  if (!e.isPrimary || e.button !== 0 || !previewImage) return;
+  guideCanvas.setPointerCapture(e.pointerId);
+  startPoint = positionOnImage(e);
+  area = null;
+  guideContext.drawImage(previewImage, 0, 0);
+  updateGuideButton();
+};
+guideCanvas.onpointermove = (e) => {
+  if (!startPoint || !e.isPrimary || !previewImage) return;
+  const end = positionOnImage(e);
+  const x = Math.min(startPoint.x, end.x),
+    y = Math.min(startPoint.y, end.y);
+  const width = Math.abs(startPoint.x - end.x),
+    height = Math.abs(startPoint.y - end.y);
+  area = width >= 16 && height >= 16 ? { x, y, width, height } : null;
+  guideContext.drawImage(previewImage, 0, 0);
+  if (!area) return;
+  guideContext.fillStyle = "rgba(0,0,0,0.5)";
+  guideContext.fillRect(0, 0, guideCanvas.width, guideCanvas.height);
+  guideContext.drawImage(
+    previewImage,
+    x,
+    y,
+    width,
+    height,
+    x,
+    y,
+    width,
+    height,
+  );
+  guideContext.strokeStyle = "#38bdf8";
+  guideContext.lineWidth = 3;
+  guideContext.strokeRect(x, y, width, height);
+};
+guideCanvas.onpointerup = (e) => {
+  guideCanvas.onpointermove(e);
+  startPoint = null;
+  updateGuideButton();
+};
+guideCanvas.onpointercancel = () => {
+  startPoint = area = null;
+  updateGuideButton();
+};
+$("askGuide").onclick = async () => {
+  if (!area || $("askGuide").disabled) return;
+  const id = guideGeneration;
+  const data = { rect: area, question: $("question").value };
+  $("askGuide").disabled = true;
+  $("preview").disabled = true;
+  $("guideAnswer").textContent = "Asking OpenAI…";
+  try {
+    const reply = await pilot.send("guide", data);
+    if (id === guideGeneration)
+      $("guideAnswer").textContent =
+        reply?.answer || reply?.error || "Guide unavailable.";
+  } catch {
+    if (id === guideGeneration)
+      $("guideAnswer").textContent = "Could not reach the guide.";
+  } finally {
+    $("preview").disabled = !!current.active;
+    updateGuideButton();
+  }
+};
 pilot.watch(paint);
-for (const id of ["deepseekAudio", "deepseekMode"])
+for (const id of ["skip", "snooze"])
+  $(id).onclick = () => action(id, current.update?.version);
+$("bridge").onclick = () => action("bridge", !current.bridge);
+$("copyBridge").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("bridgeConfig").textContent);
+    toast("Configuration copied");
+  } catch {
+    toast("Select and copy the configuration.");
+  }
+};
+for (const id of ["openaiAudio", "deepseekAudio", "deepseekMode"])
   $(id).onchange = async () => {
     if (
-      !(await action(id, id === "deepseekAudio" ? $(id).checked : $(id).value))
+      !(await action(id, id === "deepseekMode" ? $(id).value : $(id).checked))
     )
       await action("state");
   };
@@ -466,8 +657,8 @@ const dialog = document.querySelector("dialog");
 for (const b of all("[data-start]"))
   b.onclick = () => {
     if (current.wake !== "off") return action("stop");
-    if ($("mode").value === "live" && !current.direct) {
-      toast("Select a direct voice model first.");
+    if ($("mode").value === "live" && !current.aiVoice) {
+      toast("Enable voice and choose a supported model first.");
       tab("models");
       return;
     }
@@ -506,14 +697,18 @@ for (const id of [
   };
 $("liveReplies").onchange = () =>
   action("liveReplies", $("liveReplies").checked);
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText("http://localhost:11434/v1");
-    toast("Copied http://localhost:11434/v1");
-  } catch {
-    toast("http://localhost:11434/v1");
-  }
-};
+for (const [id, url] of [
+  ["copy", "http://localhost:11434/v1"],
+  ["copyStudio", "http://127.0.0.1:1234/v1"],
+])
+  $(id).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Copied " + url);
+    } catch {
+      toast(url);
+    }
+  };
 $("clear").onclick = () => {
   $("feed").replaceChildren();
   $("latest").textContent = "View activity";

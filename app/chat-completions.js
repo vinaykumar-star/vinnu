@@ -97,13 +97,19 @@ class ChatCompletions {
         this.arm();
         this.status(
           this.speech.cloud
-            ? "Transcribing with DeepSeek…"
+            ? "Transcribing with " + label + "…"
             : "Transcribing locally…",
         );
         text = await this.speech.transcript(audio, turn.signal, pending);
         if (turn.signal.aborted) return;
         if (!text) return noTranscript(this);
         this.partial?.(text);
+        this.heard?.(text);
+        if (
+          this.stopVoice &&
+          /^(?:stop|stop listening|ruko|रुको)[.!?]*$/iu.test(text.trim())
+        )
+          return this.stopVoice();
         if (declinedAction(text)) return this.done("No action taken.");
         text = correctedLaunch(text, this.language);
         const workflow = this.workflow?.(text);
@@ -133,6 +139,11 @@ class ChatCompletions {
         if (turn.signal.aborted) return;
         audio = null;
       }
+      if (this.offlineCommands)
+        return this.done(
+          "Local command not recognized. Try “show numbers”, “scroll down” or “open calculator”.",
+          "note",
+        );
       const dialogue =
         !audio && conversation(text, this.history, this.preferences);
       const task =

@@ -22,9 +22,7 @@ const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 const { wayland } = driver;
 if (waylandOnly && !wayland) {
-  console.error(
-    "VINNU_WAYLAND_LOCAL requires a niri or Sway Wayland session.",
-  );
+  console.error("VINNU_WAYLAND_LOCAL requires a niri or Sway Wayland session.");
   return app.exit(1);
 }
 
@@ -59,7 +57,12 @@ const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
-const { Vercel, CustomGateway, gatewayModels } = require("./vercel");
+const {
+  Vercel,
+  CustomGateway,
+  gatewayModels,
+  WhisperGateway,
+} = require("./vercel");
 const { DeepSeek, deepseekModels } = require("./deepseek");
 const {
   ready,
@@ -113,7 +116,11 @@ const {
 } = require("./controls/guard");
 const { humanPath, settleBeforeClick, wheelPath } = require("./motion");
 const { Answer } = require("./controls/answer");
-const { emailRequest, verified: verifiedDraft, SentDrafts } = require("./controls/email");
+const {
+  emailRequest,
+  verified: verifiedDraft,
+  SentDrafts,
+} = require("./controls/email");
 const sentDrafts = new SentDrafts();
 const emailSteps = new WeakMap();
 const { frontApp } = require("./controls/front");
@@ -219,7 +226,64 @@ const { language, translate } = require("./i18n");
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
 const vinnu = require("./vinnu");
-let hub;
+let hub, bridge;
+async function bridgeKey(key, signal) {
+  const idle = () =>
+    !signal.aborted &&
+    !busy &&
+    !voice &&
+    !reviewing() &&
+    !hub?.occupied() &&
+    !setup?.active &&
+    !hub?.window.isFocused() &&
+    !bar?.isFocused();
+  if (!idle() || !["pageup", "pagedown"].includes(key)) return false;
+  const token = epoch;
+  const foreground = () =>
+    mac ? frontApp()?.id : driver.active?.() || driver.keyboardTarget?.(signal);
+  const target = await foreground();
+  if (!target || !idle() || token !== epoch) return false;
+  const name = frontApp()?.name || "the active window";
+  const result = await dialog.showMessageBox({
+    type: "question",
+    title: "Vinnu · Coding agent",
+    signal,
+    message:
+      "Allow one " +
+      (key === "pageup" ? "Page Up" : "Page Down") +
+      " in " +
+      name +
+      "?",
+    detail:
+      "A local coding agent requested this navigation key. No screen or text is returned.",
+    buttons: ["Deny", "Allow once"],
+    cancelId: 0,
+    defaultId: 0,
+    noLink: true,
+  });
+  if (result.response !== 1 || signal.aborted) return false;
+  await delay(300);
+  if ((await foreground()) !== target || !idle() || token !== epoch)
+    return false;
+  cancel();
+  const turn = epoch;
+  busy = true;
+  watchEscape();
+  ui("busy", true);
+  const abort = () => {
+    if (turn === epoch) stop();
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await act([{ action: "press", text: key }], true, target);
+    if (turn !== epoch || signal.aborted) return false;
+    finish("Approved navigation key sent.");
+    return true;
+  } finally {
+    signal.removeEventListener("abort", abort);
+    if (turn === epoch && busy) stop();
+  }
+}
 let visibility;
 const provider = () =>
   config.provider || availableKey(config, providerEnv) || "chatgpt";
@@ -320,13 +384,13 @@ const packagedPrograms = (name) =>
         __dirname,
         "../vendor",
         name,
-        (mac ? "mac" : "win") + "-" + process.arch,
+        (mac ? "mac" : linux ? "linux" : "win") + "-" + process.arch,
       );
 function packagedWhisper() {
-  if (linux || process.env.VINNU_WHISPER_PORT) return;
+  if (process.env.VINNU_WHISPER_PORT) return;
   const server = new WhisperServer(packagedPrograms("whisper"));
   server.incomplete = !server.available();
-  // Vinnu's small installers intentionally omit the optional voice pack.
+  // Never fall back to another speech service without permission.
   // Keep a damaged pack isolated from external services, but never advertise
   // it as ready. Preserve an explicit local-only choice even when unavailable.
   if (server.incomplete) {
@@ -481,9 +545,12 @@ function problem(message) {
   if (/^Paused\b/.test(original) || original === "Cancelled")
     return end("notice", {
       title: tr("Action stopped"),
-      text: original === "Paused · You took control"
-        ? tr("Input changed during the action. Check the target and try again.")
-        : tr(message).replace(/^[^·]+· |^Paused[. ]*/, ""),
+      text:
+        original === "Paused · You took control"
+          ? tr(
+              "Input changed during the action. Check the target and try again.",
+            )
+          : tr(message).replace(/^[^·]+· |^Paused[. ]*/, ""),
       right: { label: tr("OK"), act: "dismiss" },
     });
   end(
@@ -526,12 +593,13 @@ const guard = new Guard({
   front: frontApp,
   approve: async (proposal) => {
     let keyboard = false;
-    const offline = proposal.email && !app.isPackaged && process.platform === "win32"
-      ? require("./controls/confirmation-speech").offlineConfirmation(
-          path.join(__dirname, "../vendor/confirmation"),
-        )
-      : null;
-    const spoken = voice && (offline || await canHearAnswer(proposal.signal));
+    const offline =
+      proposal.email && !app.isPackaged && process.platform === "win32"
+        ? require("./controls/confirmation-speech").offlineConfirmation(
+            path.join(__dirname, "../vendor/confirmation"),
+          )
+        : null;
+    const spoken = voice && (offline || (await canHearAnswer(proposal.signal)));
     const display = shared();
     // With a notch the question drops from the island, unless the bar is up,
     // or was put aside for a picture and comes back for the question, or Vinnu
@@ -548,7 +616,9 @@ const guard = new Guard({
       anchor: driver.gnome ? undefined : atIsland ? notch : layout.anchor(),
       island: atIsland,
       globalKeys: !driver.gnome,
-      listen: spoken ? (options) => listenForAnswer(options, offline) : undefined,
+      listen: spoken
+        ? (options) => listenForAnswer(options, offline)
+        : undefined,
       onEnd: (why) => {
         answered = { why, effect: proposal.kind };
       },
@@ -641,8 +711,9 @@ function listenForAnswer({ words, answer: reply, level }, offline) {
     words,
     level,
     answer: reply,
-    transcribe: offline || ((audio, signal) =>
-      transcribe(audio, fetch, signal, language, tr)),
+    transcribe:
+      offline ||
+      ((audio, signal) => transcribe(audio, fetch, signal, language, tr)),
   });
   answer = heard;
   return {
@@ -742,6 +813,8 @@ updates.announce = (version) => {
   notice.show();
 };
 function scheduleUpdates() {
+  updates.snoozeUntil = config.snoozeUntil;
+  updates.skipVersion = config.skipVersion;
   updates.schedule(config.automaticUpdates !== false, () => updates.scan(true));
 }
 // Name GitHub before the first daily check. The bar shows this only when it
@@ -855,6 +928,7 @@ function hearsDirectly() {
   const id = provider();
   return (
     isLive(id) ||
+    (id === "openai" && config.openaiAudio === true) ||
     (id === "deepseek" && config.deepseekAudio === true) ||
     (id === "openrouter" && !!config.routerAudio) ||
     (id === "chatgpt" && !config.localVoice)
@@ -1013,6 +1087,7 @@ handle("connect", async (choice) => {
   next.onboarded = !!config.onboarded;
   if (!same) {
     next.deepseekAudio = false;
+    next.openaiAudio = false;
     next.shareDesktop = false;
     journal.clear();
   }
@@ -1038,6 +1113,7 @@ handle("forgetKey", () => {
   if (!slot) return settings();
   const next = { ...config, autoListen: false };
   if (provider() === "deepseek") next.deepseekAudio = false;
+  if (provider() === "openai") next.openaiAudio = false;
   delete next[slot];
   write(next);
   stop();
@@ -1316,6 +1392,8 @@ function cancel() {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  bridge?.close();
+  hub?.clearGuide?.();
   shadow?.close();
   shadow = null;
   choice.clear();
@@ -1676,8 +1754,10 @@ async function navigateEarly({ kind, name }, signal, foreground) {
         // handing the remaining instruction to the regular action path.
         return async () => {
           const current = await tabReader.read();
-          return current?.window === view.window &&
-            current.tabs.some(t => t.selected && t.id === tab.id);
+          return (
+            current?.window === view.window &&
+            current.tabs.some((t) => t.selected && t.id === tab.id)
+          );
         };
       }
     }
@@ -1688,14 +1768,22 @@ async function navigateEarly({ kind, name }, signal, foreground) {
   );
 }
 function gmailVoiceRequest(text) {
-  if (!voice || reviewMode() !== "never" || process.platform !== "win32" ||
-      !emailRequest(text)) return false;
+  if (
+    !voice ||
+    reviewMode() !== "never" ||
+    process.platform !== "win32" ||
+    !emailRequest(text)
+  )
+    return false;
   const app = frontApp();
-  return /^(chrome|msedge|brave)(\.exe)?$/i.test(app?.id) &&
-    /\bGmail\b/i.test(app.title);
+  return (
+    /^(chrome|msedge|brave)(\.exe)?$/i.test(app?.id) &&
+    /\bGmail\b/i.test(app.title)
+  );
 }
 function spokenDesktop(text) {
-  if (gmailVoiceRequest(text)) return { kind: "send_draft", window: guard.activeWindow() };
+  if (gmailVoiceRequest(text))
+    return { kind: "send_draft", window: guard.activeWindow() };
   const direct = desktopRequest(text);
   if (direct) return direct;
   const step = shortcuts.peek(text, config.language);
@@ -1705,22 +1793,44 @@ async function performDesktop(task) {
   const token = epoch;
   if (task.kind === "send_draft") {
     const request = asked;
-    const current = () => token === epoch && !muted && asked === request &&
-      task.window && guard.activeWindow() === task.window && gmailVoiceRequest(request);
-    if (!current() || attempts.unknown) throw Error("Check the draft and ask again.");
+    const current = () =>
+      token === epoch &&
+      !muted &&
+      asked === request &&
+      task.window &&
+      guard.activeWindow() === task.window &&
+      gmailVoiceRequest(request);
+    if (!current() || attempts.unknown)
+      throw Error("Check the draft and ask again.");
     const draft = await guard.access.run("draft");
     if (!current()) throw Error("The email window changed. Ask again.");
     const bounds = guard.bounds();
-    const item = draft && bounds && controlMap({
-      window: draft.window, controls: [draft.control],
-    }, bounds)[0];
-    if (!item) throw Error("I couldn't identify one Gmail Send button. Open just one draft and try again.");
+    const item =
+      draft &&
+      bounds &&
+      controlMap(
+        {
+          window: draft.window,
+          controls: [draft.control],
+        },
+        bounds,
+      )[0];
+    if (!item)
+      throw Error(
+        "I couldn't identify one Gmail Send button. Open just one draft and try again.",
+      );
     const verified = verifiedDraft(draft);
     if (verified && sentDrafts.has(draft))
       throw Error("This draft may already have been sent. Check Sent.");
     await guard.select(item);
     if (!current()) throw Error("The email window changed. Ask again.");
-    const step = { action: "click", x: item.x, y: item.y, target: "Send", effect: "send" };
+    const step = {
+      action: "click",
+      x: item.x,
+      y: item.y,
+      target: "Send",
+      effect: "send",
+    };
     emailSteps.set(step, { draft: verified ? draft : null, current });
     const steps = [step];
     modelBatches.add(steps);
@@ -2037,6 +2147,7 @@ async function runBatch(steps, localOnly, resolveStep, expectedWindow) {
   }
 }
 async function keyboardTarget(signal, expected, check) {
+  if (mac && typeof expected === "string") return frontApp()?.id;
   signal.throwIfAborted();
   let target;
   if (process.platform === "win32")
@@ -2087,8 +2198,17 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
     const step = steps[index];
     // Pure keyboard and capture steps do not aim at the pointer. Keep the
     // original anchor for workflows and any step that depends on a point.
-    trackPointer = !!resolveStep || process.platform !== "win32" ||
-      !["type", "press", "wait", "record", "save_screenshot", "copy_region"].includes(step.action);
+    trackPointer =
+      !!resolveStep ||
+      process.platform !== "win32" ||
+      ![
+        "type",
+        "press",
+        "wait",
+        "record",
+        "save_screenshot",
+        "copy_region",
+      ].includes(step.action);
     let approved = false;
     let s = retryClick || step;
     const retargeted = !!retryClick;
@@ -2369,7 +2489,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
         if (
           target &&
           process.platform !== "win32" &&
-          (await keyboardTarget(signal)) !== target
+          (await keyboardTarget(signal, mac ? target : undefined)) !== target
         )
           throw new Changed(tr("Paused · The target changed. Ask again."));
         // A focus lookup can itself await a helper. Check takeover again.
@@ -2932,10 +3052,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
             await delay(25);
           }
           const current = await check();
-          if (
-            driver.pressing?.() ||
-            movedDuringAction(mode, start, current)
-          )
+          if (driver.pressing?.() || movedDuringAction(mode, start, current))
             throw Error("Paused · You took control");
           home = current;
           last = p;
@@ -3037,7 +3154,8 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
         if (driver.pressing?.()) throw Error("Paused · You took control");
         claim(before.target?.control);
         if (before.email) {
-          if (!before.email.current()) throw Error("The draft changed. Ask again.");
+          if (!before.email.current())
+            throw Error("The draft changed. Ask again.");
           sentDrafts.claim(before.email.draft);
         }
         inputSent = true;
@@ -3045,7 +3163,9 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
           last,
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
-          process.platform === "win32" ? screen.dipToScreenPoint(last) : undefined,
+          process.platform === "win32"
+            ? screen.dipToScreenPoint(last)
+            : undefined,
         );
         const clicked = last;
         if (home) {
@@ -3152,8 +3272,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
         } finally {
           if (typingEpoch === token) typingEpoch = undefined;
         }
-      }
-      else if (a === "type") {
+      } else if (a === "type") {
         for (const chunk of linux && !driver.gnome
           ? [s.text]
           : s.text.match(/.{1,60}/gsu)) {
@@ -3352,7 +3471,8 @@ function configured() {
 }
 function connect(voiceSession = false) {
   if (waylandOnly) throw Error(tr(localOnlyMessage));
-  if (!configured())
+  const offlineCommands = !configured() && voiceSession && !!whisper;
+  if (!configured() && !offlineCommands)
     throw Error(
       tr(
         "Choose a connection in Settings and save before sharing your screen.",
@@ -3371,11 +3491,12 @@ function connect(voiceSession = false) {
     live = null;
   }
   if (live) return live;
-  const mode = provider();
-  const key = apiKey();
+  const mode = offlineCommands ? "offline" : provider();
+  const key = offlineCommands ? "" : apiKey();
   if (slots[mode] && mode !== "custom" && !key)
     throw Error("Check your " + serviceName(mode) + " API key.");
   const Client = {
+    offline: WhisperGateway,
     chatgpt: Subscription,
     openai: OpenAI,
     google: Google,
@@ -3418,6 +3539,9 @@ function connect(voiceSession = false) {
     },
     audioEnabled: !!config.routerAudio,
     localVoice: mode === "chatgpt" && !!config.localVoice,
+    offlineCommands,
+    stopVoice: () => stop(),
+    openaiAudio: mode === "openai" && config.openaiAudio === true,
     deepseekAudio: mode === "deepseek" && config.deepseekAudio === true,
     deepseekMode: config.deepseekMode,
     taskStatus: (completed) => {
@@ -3440,8 +3564,12 @@ function connect(voiceSession = false) {
     desktopRequest: spokenDesktop,
     canNavigate,
     navigateEarly,
-    localSpeech: !app.isPackaged && process.platform === "win32" && reviewMode()==="never"
-      ? require("./live-speech").startLiveSpeech : undefined,
+    localSpeech:
+      !app.isPackaged &&
+      process.platform === "win32" &&
+      reviewMode() === "never"
+        ? require("./live-speech").startLiveSpeech
+        : undefined,
     performDesktop,
     prepareTabs: () => tabReader?.prepare(),
     activeTarget:
@@ -3558,8 +3686,12 @@ function connect(voiceSession = false) {
         console.log("[ai] result: " + (masked(output) || "ok"));
         return output;
       } catch (error) {
-        if (mode === "deepseek" && error?.blocked && token === epoch &&
-            !guard.signal.aborted) {
+        if (
+          mode === "deepseek" &&
+          error?.blocked &&
+          token === epoch &&
+          !guard.signal.aborted
+        ) {
           stepNote(error.message);
           return { blocked: error.blocked, message: error.message };
         }
@@ -3772,11 +3904,11 @@ async function startListening(requested, automatic) {
   dropChain();
   if (waylandOnly) throw Error(localOnlyMessage);
   if (config.voice === false) return;
-  if (!configured()) {
+  if (!configured() && (!whisper || automatic)) {
     setup.open("ai");
     return;
   }
-  if (!hearsDirectly() && !whisperLanguage(config.language))
+  if ((!configured() || !hearsDirectly()) && !whisperLanguage(config.language))
     throw Error(
       "Vinnu can’t turn this language into text on this computer yet. Type instead, or choose another language.",
     );
@@ -3811,8 +3943,14 @@ async function startListening(requested, automatic) {
       stop();
       end("notice", {
         title: tr("Voice couldn’t start"),
-        text: tr(error.text, { url: endpoint("whisper") }),
-        left: { label: tr("Type instead"), act: "dismiss" },
+        text:
+          provider() === "openai" && hub
+            ? "Whisper could not start. Try again, reinstall Vinnu, or enable OpenAI transcription in Voice. API charges may apply."
+            : tr(error.text, { url: endpoint("whisper") }),
+        left:
+          provider() === "openai" && hub
+            ? { label: "Open Voice", act: "micInput" }
+            : { label: tr("Type instead"), act: "dismiss" },
         right: { label: tr("Try again"), act: "listen" },
       });
       return;
@@ -3857,7 +3995,8 @@ async function startListening(requested, automatic) {
   // Optional local evaluation only. Never await inference on the input path.
   if (!app.isPackaged && process.env.VINNU_ML_SHADOW === "1") {
     shadow?.close();
-    let windows = 0, voiced = 0;
+    let windows = 0,
+      voiced = 0;
     shadow = require("./intelligence").startShadow((result) => {
       windows += result.windows;
       voiced += result.voiced;
@@ -3878,7 +4017,7 @@ async function startListening(requested, automatic) {
   presence?.setToolTip(listeningTip());
   watchEscape();
   return {
-    capture: !compositor,
+    capture: !compositor && !client.offlineCommands,
     rate: client.rate || 24000,
     micDevice: config.micDevice,
   };
@@ -4024,14 +4163,16 @@ ipcMain.on("next", (event, act) => {
   if (act !== "retry" && act !== "carry") return;
   if (act === "carry" && typingPause) {
     const paused = typingPause;
-    return release().then(() => {
-      if (paused !== typingPause) return;
-      typingPause = undefined;
-      status(doing({ action: "type" }));
-      paused.resolve();
-    }).catch((error) => {
-      if (paused === typingPause) stop(error.message);
-    });
+    return release()
+      .then(() => {
+        if (paused !== typingPause) return;
+        typingPause = undefined;
+        status(doing({ action: "type" }));
+        paused.resolve();
+      })
+      .catch((error) => {
+        if (paused === typingPause) stop(error.message);
+      });
   }
   if (busy || reviewing()) return;
   // The microphone may still be streaming after a manual pause. Relinquish
@@ -4111,8 +4252,7 @@ function scheduleNext(after, ms) {
     } catch {
       if (id === chainId) stop("Could not continue this command.");
     } finally {
-      if (!chainTimer && !numbers.active && !busy && !voice)
-        escape.stop();
+      if (!chainTimer && !numbers.active && !busy && !voice) escape.stop();
     }
   }, ms);
 }
@@ -4373,6 +4513,8 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  bridge?.close();
+  hub?.clearGuide?.();
   studio.close();
   stopSpaceWatch?.();
   dropChain();
@@ -4463,8 +4605,7 @@ else
     }
     packagedWhisper();
     useConnectorFolder(path.join(app.getPath("userData"), "connector"));
-    // Voice works with every model here. Keep the choice of anyone who made one.
-    if (whisper) config = { localVoice: true, ...config };
+    // Bundle speech without changing existing ChatGPT direct-audio preferences.
     if (!waylandOnly)
       config = {
         slow: true,
@@ -4690,7 +4831,13 @@ else
       barReady = true;
       if (startedAtLogin && waylandOnly) return;
       if (!waylandOnly) {
+        bridge = new (require("./bridge").Bridge)(
+          path.join(app.getPath("userData"), "bridge"),
+          bridgeKey,
+          () => hub?.notify("bridge"),
+        );
         hub = vinnu.start({
+          bridge: (enable) => (enable ? bridge.start() : bridge.close()),
           hidden: startedAtLogin,
           trayOnly: process.platform === "win32" && config.show === "bar",
           toggleBar: () => toggle(true),
@@ -4709,6 +4856,15 @@ else
               typeof value === "boolean"
             )
               change("localVoice", !value);
+            if (
+              op === "openaiAudio" &&
+              provider() === "openai" &&
+              typeof value === "boolean"
+            ) {
+              stop();
+              write({ ...config, openaiAudio: value, autoListen: false });
+              refreshSettings();
+            }
             if (op === "spaceShortcuts" && typeof value === "boolean") {
               write({ ...config, spaceShortcuts: value });
               updateSpaceWatch();
@@ -4779,17 +4935,69 @@ else
           },
           island: () => !!island?.available,
           scan: () => updates.scan(),
+          deferUpdate(version, skip) {
+            const preference = updates.defer(version, skip);
+            if (preference) write({ ...config, ...preference });
+          },
+          async preview(win, signal) {
+            if (busy || voice || reviewing() || waylandOnly)
+              throw Error("Unavailable");
+            busy = true;
+            const token = epoch;
+            watchEscape();
+            win.minimize();
+            try {
+              await delay(420);
+              signal.throwIfAborted();
+              if (token !== epoch || !win.isMinimized())
+                throw Error("Cancelled");
+              const frame = await grab("frame");
+              if (token !== epoch || typeof frame !== "string")
+                throw Error("Cancelled");
+              signal.throwIfAborted();
+              return nativeImage.createFromDataURL(frame);
+            } finally {
+              if (token === epoch) {
+                ui("release");
+                driver.close?.();
+                busy = false;
+                escape.stop();
+              }
+              if (!win.isDestroyed() && win.isMinimized()) {
+                win.restore();
+                win.focus();
+              }
+            }
+          },
+          async guide(image, data, signal) {
+            if (
+              !configured() ||
+              provider() !== "openai" ||
+              busy ||
+              voice ||
+              reviewing()
+            )
+              throw Error("Connect OpenAI first.");
+            return require("./guide").guide({
+              image,
+              rect: data.rect,
+              question: data.question,
+              signal,
+              key: apiKey(),
+              model: modelSettings(config, providerEnv).openai,
+            });
+          },
           install: (version) => updates.install(version),
           daily: (enabled) => change("automaticUpdates", enabled),
           state: () => ({
+            bridge: bridge.info(),
             barVisible:
               !bar.isDestroyed() && (bar.isVisible() || !!visibility.parked),
             taskFile:
               taskFiles.current && path.basename(taskFiles.current.file),
             chatAudioModels,
             analyticsEnabled: metrics.enabled,
-            analyticsSupported:
-              !linux && !!process.env.VINNU_GA_MEASUREMENT_ID,
+            analyticsSupported: !linux && !!process.env.VINNU_GA_MEASUREMENT_ID,
             update: updates.status || { phase: "idle" },
             version: updates.current,
             daily: config.automaticUpdates !== false,
@@ -4802,8 +5010,13 @@ else
                 : configured()
                   ? modelSettings(config, providerEnv)[provider()] || chosen
                   : "",
+            aiVoice:
+              configured() &&
+              (hearsDirectly() || !!whisper) &&
+              config.voice !== false,
             direct: configured() && hearsDirectly() && config.voice !== false,
             chatAudio: !config.localVoice,
+            openaiAudio: provider() === "openai" && config.openaiAudio === true,
             deepseekAudio:
               provider() === "deepseek" && config.deepseekAudio === true,
             deepseekMode: config.deepseekMode || "auto",

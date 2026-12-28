@@ -1,0 +1,90 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f5f6f8;
+  color: #1b212b;
+  font:
+    16px/1.42 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 806px;
+  margin: auto;
+  padding: 24px 5%;
+}
+header,
+form,
+#choices {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  justify-content: space-between;
+}
+span,
+p {
+  color: #515e71;
+  font-weight: 400;
+}
+h1 {
+  font-size: clamp(24px, 4vw, 32px);
+  letter-spacing: -0.035em;
+  margin: 22px 0 0;
+}
+p {
+  margin: 6px 0 16px;
+}
+canvas {
+  width: 100%;
+  display: block;
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #dbe0e7;
+  cursor: pointer;
+}
+form {
+  margin: 16px 0 12px;
+}
+input,
+button {
+  border-radius: 10px;
+  background: white;
+  color: inherit;
+  border: 1px solid #d5dce5;
+  padding: 10px 14px;
+  font: inherit;
+}
+input {
+  flex: 1;
+  min-width: 0;
+}
+button {
+  font-weight: 550;
+  cursor: pointer;
+}
+button:hover {
+  background: #e9f1ff;
+}
+form button {
+  background: #183d83;
+  color: white;
+  min-width: 88px;
+}
+form button:hover {
+  background: #2857af;
+}
+#choices {
+  flex-wrap: wrap;
+}
+#choices button,
+header button {
+  font-size: 14px;
+  padding: 6px 11px;
+}
+#result {
+  margin-top: 16px;
+  color: #155c50;
+}

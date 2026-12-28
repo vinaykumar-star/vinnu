@@ -122,6 +122,7 @@ class Updates {
   schedule(choice, scan = () => this.check(false)) {
     clearTimeout(this.launchTimer);
     clearInterval(this.timer);
+    clearTimeout(this.idleTimer);
     this.enabled = choice === true && this.app.isPackaged;
     if (!this.enabled) return;
     this.launchTimer = setTimeout(scan, 30000);
@@ -135,11 +136,32 @@ class Updates {
   }
   async scan(silent = false) {
     if (this.checking || this.ready || (silent && !this.enabled)) return;
+    if (silent && this.busy?.()) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.scan(true), 60000);
+      this.idleTimer.unref();
+      return;
+    }
+    if (silent && Date.now() < this.snoozeUntil) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(
+        () => this.scan(true),
+        Math.min(day, this.snoozeUntil - Date.now()),
+      );
+      this.idleTimer.unref();
+      return;
+    }
     this.checking = true;
     if (!silent) this.publish("checking");
     try {
       const candidate = await this.latest();
-      if (silent && !this.enabled) return;
+      if (
+        silent &&
+        (!this.enabled ||
+          this.busy?.() ||
+          (candidate && this.skipVersion === candidate.version))
+      )
+        return;
       this.offer = candidate;
       if (!candidate) return this.publish("current");
       this.publish(
@@ -161,6 +183,26 @@ class Updates {
     } finally {
       this.checking = false;
     }
+  }
+  defer(version, skip) {
+    if (
+      !version ||
+      version !== this.offer?.version ||
+      this.checking ||
+      this.ready
+    )
+      return;
+    this.skipVersion = skip ? version : null;
+    this.snoozeUntil = skip ? 0 : Date.now() + day;
+    clearTimeout(this.idleTimer);
+    if (!skip && this.enabled) {
+      this.idleTimer = setTimeout(() => this.scan(true), day);
+      this.idleTimer.unref();
+    }
+    this.notified = null;
+    this.offer = null;
+    this.publish(skip ? "skipped" : "snoozed");
+    return { skipVersion: this.skipVersion, snoozeUntil: this.snoozeUntil };
   }
   async install(version) {
     const target = this.offer;

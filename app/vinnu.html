@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; object-src 'none'"
+      content="default-src 'self'; img-src 'self' data:; object-src 'none'"
     />
     <title>Vinnu</title>
     <link rel="stylesheet" href="vinnu.css" />
@@ -29,6 +29,8 @@
         ><button data-tab="tasks">
           <i data-icon="tasks"></i>Tasks
           <span id="taskCount" hidden></span></button
+        ><button data-tab="guide">
+          <i data-icon="float"></i>Guide &amp; practice</button
         ><button data-tab="history"><i data-icon="clock"></i>Activity</button>
       </nav>
       <div class="push"></div>
@@ -72,6 +74,10 @@
                 hidden
               ></progress>
               <div id="updateHint"></div>
+              <div id="deferrals" hidden>
+                <button id="snooze">Snooze 24h</button>
+                <button id="skip">Skip version</button>
+              </div>
               <label
                 ><input id="daily" type="checkbox" /> Check GitHub daily</label
               >
@@ -128,6 +134,8 @@
         </div>
         <footer>
           <button data-op="bar">Floating bar <kbd id="hotkey"></kbd></button
+          ><button data-tab="guide">
+            <i data-icon="float"></i>Guide &amp; practice</button
           ><button data-tab="history" id="latest">View activity</button>
         </footer>
       </section>
@@ -157,8 +165,8 @@
           ></meter>
           <p id="micResult" role="status"></p>
           <p data-windows>
-            Live voice and the test use this input. Local dictation and “Hey
-            Vinnu” use the Windows default.
+            The dashboard mic, floating bar and mic test use this input. Dictate
+            once and “Hey Vinnu” use the Windows default.
           </p>
           <button data-windows data-op="micPrivacy">Microphone privacy</button>
           <button data-windows data-op="micSound">
@@ -170,6 +178,18 @@
               audio</label
             >
             <p id="chatAudioHint"></p>
+          </div>
+          <div id="openaiAudioOption" hidden>
+            <label
+              ><input type="checkbox" id="openaiAudio" /> Use OpenAI
+              transcription</label
+            >
+            <p id="openaiAudioHint"></p>
+            <p>
+              When enabled, each completed voice clip, including local commands,
+              goes to OpenAI for transcription. API charges may apply. Leave off
+              to keep speech recognition on this device.
+            </p>
           </div>
           <div id="deepseekAudioOption" hidden>
             <label
@@ -187,9 +207,9 @@
           <label><input type="checkbox" id="smartMouse" /> Smart mouse</label>
           <p>
             Watch the pointer move to a named button. After a click, it returns
-            to where it started. Press Esc twice to pause. Vinnu can also
-            check English labels at 2× zoom on this device. A match based only
-            on a screenshot requires confirmation.
+            to where it started. Press Esc twice to pause. Vinnu can also check
+            English labels at 2× zoom on this device. A match based only on a
+            screenshot requires confirmation.
           </p>
           <p>
             Try “Move the mouse to Save”, then “Click it”. If two buttons match,
@@ -251,11 +271,60 @@
             commands</label
           >
           <p>
-            Muted while listening. Use the dashboard mic for one English voice
-            draft when no live model is connected.
+            Muted while listening. Use Dictate once for a single English draft
+            with Windows speech recognition.
           </p>
           <button data-op="dictate">Dictate once</button>
           <button data-op="voice-settings">Language &amp; voice</button>
+        </article>
+      </section>
+      <section hidden id="guide">
+        <h2>Guide &amp; practice</h2>
+        <article>
+          <h3>Guide only</h3>
+          <p>
+            Preview the primary display locally. Drag to select an area. Only
+            the selected image and your question go to OpenAI when you ask. API
+            charges may apply. Guidance cannot click or type.
+          </p>
+          <button id="preview">Capture preview</button>
+          <button id="clearGuide" hidden>Clear</button>
+          <p id="guideStatus" role="status"></p>
+          <canvas
+            hidden
+            id="guideCanvas"
+            aria-label="Drag to select an area of your screen"
+          ></canvas>
+          <input
+            id="question"
+            maxlength="1000"
+            placeholder="What would you like to do here?"
+            aria-label="Question"
+          />
+          <button class="primary" disabled id="askGuide">
+            Ask about selection
+          </button>
+          <div id="guideAnswer" role="status"></div>
+        </article>
+        <article>
+          <h3>Offline practice</h3>
+          <p>
+            Try numbered clicks, scrolling and typing inside a sample workspace.
+            No key, microphone or screen capture required.
+          </p>
+          <button data-op="practice">Open practice canvas</button>
+        </article>
+        <article>
+          <h3>Coding agent bridge</h3>
+          <p>
+            Allow a local MCP client to request Page Up or Page Down. Each
+            request needs your approval in the foreground app. No screenshots or
+            text are returned. Stop ends the session.
+          </p>
+          <button id="bridge">Enable for 10 minutes</button>
+          <p id="bridgeStatus"></p>
+          <pre id="bridgeConfig" hidden></pre>
+          <button id="copyBridge" hidden>Copy configuration</button>
         </article>
       </section>
       <section hidden id="models">
@@ -288,8 +357,8 @@
             with AI</label
           >
           <p>
-            Include open window titles and up to 30 minutes of Vinnu actions with
-            supported AI requests. Titles can contain private information.
+            Include open window titles and up to 30 minutes of Vinnu actions
+            with supported AI requests. Titles can contain private information.
             Switching this off clears recent desktop actions and stops sharing
             conversation memory.
           </p>
@@ -301,10 +370,10 @@
             restart</label
           >
           <p>
-            Vinnu keeps up to 16 recent requests, short replies and app names for
-            30 minutes in this session. Turn this on to start a new encrypted
-            history on this device for up to seven days. Switching it off clears
-            that history.
+            Vinnu keeps up to 16 recent requests, short replies and app names
+            for 30 minutes in this session. Turn this on to start a new
+            encrypted history on this device for up to seven days. Switching it
+            off clears that history.
           </p>
           <p>
             If desktop sharing and saved memory are both on, supported AI
@@ -359,6 +428,7 @@
           </p>
           <button data-op="server">Connect server</button>
           <button id="copy">Copy Ollama URL</button>
+          <button id="copyStudio">Copy LM Studio URL</button>
         </article>
         <p>
           AI requests may share the primary display, voice and text with your

@@ -47,7 +47,7 @@ async function download(output) {
 
 async function main() {
   if (!os) {
-    console.log("Speech recognition is packaged on macOS and Windows only.");
+    console.log("Speech recognition is packaged on macOS, Windows and Linux.");
     return;
   }
   const output = folder("whisper");

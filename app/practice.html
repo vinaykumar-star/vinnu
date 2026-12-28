@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Vinnu • Offline practice</title>
+    <link rel="stylesheet" href="practice.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>Vinnu <span> / Practice</span></strong
+        ><button id="reset">Reset</button>
+      </header>
+      <h1>Try a desktop command</h1>
+      <p>Practice in this sample notebook. Your real apps stay untouched.</p>
+      <canvas
+        width="1440"
+        height="508"
+        id="desk"
+        aria-label="Sample notebook with numbered notes. Choose a command below."
+      ></canvas>
+      <form>
+        <input
+          id="command"
+          maxlength="160"
+          placeholder="Try “show numbers”"
+          aria-label="Practice command"
+          autocomplete="off"
+          autofocus
+        /><button type="submit">Run</button>
+      </form>
+      <div id="choices">
+        <button>Show numbers</button><button>Click 2</button
+        ><button>Type Blue sky</button><button>Scroll down</button
+        ><button>Scroll up</button><button>Undo</button>
+      </div>
+      <p id="result" role="status">
+        Choose a suggestion or type a command. All changes stay in this window.
+      </p>
+    </main>
+    <script src="practice.js"></script>
+  </body>
+</html>

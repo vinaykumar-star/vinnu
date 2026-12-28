@@ -18,13 +18,16 @@ module.exports = async ({
           "Resources",
         )
       : join(appOutDir, "resources");
-  require("./verify-programs").verifyPrograms(root, electronPlatformName, undefined, false);
+  require("./verify-programs").verifyPrograms(
+    root,
+    electronPlatformName,
+    undefined,
+    false,
+  );
   const entries = verifySources(
     join(root, "app.asar"),
     packager.projectDir,
-    electronPlatformName === "linux"
-      ? ["assets/icon.png"]
-      : [],
+    electronPlatformName === "linux" ? ["assets/icon.png"] : [],
   );
   const packaged = JSON.parse(
     require("@electron/asar").extractFile(

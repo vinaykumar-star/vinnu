@@ -78,6 +78,71 @@ async function readResponse(response, signal, onText) {
 class OpenAI extends WhisperGateway {
   static label = "OpenAI";
   static endpoint = "https://api.openai.com/v1/responses";
+  constructor(...args) {
+    super(...args);
+    if (this.openaiAudio === true)
+      this.speech.useCloudTranscription((audio, signal) =>
+        this.transcribe(audio, signal),
+      );
+  }
+  async voiceReady() {
+    if (!this.speech.cloud) return super.voiceReady();
+    if (!this.key) throw Error("Check your OpenAI API key.");
+  }
+  async transcribe(audio, signal) {
+    signal.throwIfAborted();
+    const prefix = "data:audio/wav;base64,";
+    if (!this.speech.cloud || !this.key || !audio?.startsWith(prefix))
+      throw Error("Invalid voice request.");
+    const bytes = Buffer.from(audio.slice(prefix.length), "base64");
+    if (
+      bytes.length <= 44 ||
+      bytes.length > 44 + 30 * 32000 ||
+      bytes.toString("ascii", 0, 4) !== "RIFF" ||
+      bytes.toString("ascii", 8, 12) !== "WAVE"
+    )
+      throw Error("Invalid voice clip.");
+    const body = new FormData();
+    body.append("model", "gpt-transcribe");
+    body.append(
+      "file",
+      new Blob([bytes], { type: "audio/wav" }),
+      "command.wav",
+    );
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    const response = await this.request(
+      "https://api.openai.com/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + this.key },
+        redirect: "error",
+        signal: deadline,
+        body,
+      },
+    ).catch((error) => {
+      signal.throwIfAborted();
+      throw Error(this.failure(error));
+    });
+    deadline.throwIfAborted();
+    if (!response.ok) {
+      const reason =
+        {
+          401: "Check your OpenAI API key.",
+          403: "This project cannot use OpenAI transcription.",
+          404: "OpenAI transcription is unavailable for this project.",
+          429: "Check your OpenAI API credits and rate limits.",
+        }[response.status] ||
+        "OpenAI transcription failed (" + response.status + ").";
+      throw Error(
+        reason + " For offline speech, turn off OpenAI transcription in Voice.",
+      );
+    }
+    const data = await response.json().catch(() => null);
+    deadline.throwIfAborted();
+    if (typeof data?.text !== "string" || data.text.length > 5000)
+      throw Error("Invalid OpenAI transcript.");
+    return data.text.trim();
+  }
   payload(messages, dialogue) {
     const { name, description, parameters } = tool;
     return {

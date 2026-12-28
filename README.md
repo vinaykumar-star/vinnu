@@ -1,25 +1,41 @@
 # Vinnu
 
-Vinnu is a desktop voice assistant for Windows and macOS. Speak or type in English, Hindi or telugu to open apps, navigate windows, take notes and complete supported desktop tasks.
+Vinnu is a desktop voice assistant for Windows, macOS and Linux. Speak or type in English, Hindi or Telugu to open apps, navigate windows, take notes and complete supported desktop tasks.
 
 ## Download
 
 - [Windows installer (64-bit)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Windows-Setup.exe)
 - [Windows portable version (64-bit)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Windows-Portable.zip)
 - [macOS installer (Apple silicon)](https://github.com/vinaykumar-star/vinnu/releases/latest/download/Vinnu-Mac-AppleSilicon.dmg)
+- [Linux x64 builds and offline browser practice](https://github.com/vinaykumar-star/vinnu/releases/latest)
 - [All releases](https://github.com/vinaykumar-star/vinnu/releases)
 
 The macOS download currently supports Apple silicon Macs.
 The macOS build is not notarized, so macOS may ask you to approve it in **System Settings → Privacy & Security** the first time you open it.
 
+## Voice and sharing
+
+After installing, open **Voice**, select the input device and click **Test microphone**. Try the mic on Home or the floating bar. The Windows **Dictate once** and **Hey Vinnu** shortcuts use Windows speech.
+
+For OpenAI text and vision models, including GPT-6.1 Terra, Vinnu uses bundled Whisper by default. Leaving **Use OpenAI transcription** off keeps speech recognition local. Turning it on submits each completed clip to the OpenAI transcription API, including local commands. Charges may apply. Your selected vision model can receive the transcript and primary screen for AI tasks. Use your own API key in Connections. ChatGPT via Codex and realtime models have separate audio settings.
+
+For local models, start a vision-capable Ollama or LM Studio server and use **Connections → Custom API** with the corresponding URL. Local commands work without a model. The **Guide & practice** tab offers three tools.
+
+- **Guide only** previews the primary screen locally. Select an area and ask a question to send that crop and question to OpenAI. Each preview is single-use and expires after two minutes. Answers are text only. The normal assistant can still see the primary display when you start a separate task.
+- **Offline practice** runs in a separate window with simulated notes. For browser use, unzip the practice release and open `practice.html`.
+- **Coding agent bridge** creates a ten-minute session over a Windows named pipe or Unix socket. Enable the bridge and copy the displayed client configuration into a trusted local MCP client that supports Node.js stdio. Start or restart the client for each session. Keep the target app in front. Each Page Up or Page Down requires approval. Other commands, screenshots and text access are unavailable. Stop or **End bridge session** revokes access. Platforms without a foreground target check cannot dispatch keys.
+
+Hover over the update icon to snooze for 24 hours or skip the displayed release. You can still check manually.
+
 ## Run from source
 
-You need Node.js 22.13 or newer and Git.
+You need Node.js 22.13 or newer and Git. Local speech builds also need CMake and a C++ compiler. The first build downloads pinned Whisper source and weights.
 
 ```bash
 git clone https://github.com/vinaykumar-star/vinnu.git
 cd vinnu
 npm ci
+npm run whisper
 npm start
 ```
 
@@ -36,11 +52,12 @@ Try **Hey Vinnu, show numbers**, **click 3**, **press Ctrl+L**, or **record my s
 ## Build
 
 ```bash
-npm test
+node --test test/openai.test.js test/bridge-guide.test.js test/updates.test.js
+npm run test:whisper
 npm run dist
 ```
 
-The Windows installer and Mac package are written to `dist/`. Build the Mac package on macOS. Releases are published from this repository's GitHub Actions workflow when a version tag is pushed.
+Build each package on its target operating system. Use `npm run dist:linux` for x64 Linux. Packages appear in `dist/`. The historical benchmark and demo tests also require the original reference checkout at the revision in `scripts/reference-data.js`. Set `VINNU_REFERENCE_ROOT` to that checkout before running `npm test`. Releases are published from this repository's GitHub Actions workflow when a version tag is pushed.
 
 ## Privacy
 
