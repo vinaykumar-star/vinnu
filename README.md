@@ -59,6 +59,8 @@ npm run dist
 
 Build each package on its target operating system. Use `npm run dist:linux` for x64 Linux. Packages appear in `dist/`. The historical benchmark and demo tests also require the original reference checkout at the revision in `scripts/reference-data.js`. Set `VINNU_REFERENCE_ROOT` to that checkout before running `npm test`. Releases are published from this repository's GitHub Actions workflow when a version tag is pushed.
 
+[Read the 0.1.3 verification report and voice troubleshooting steps](releases/v0.1.3-checks.md)
+
 ## Privacy
 
 Provider keys are stored with the operating system's secure storage. Screen content, typed requests and voice clips can be sent to the provider you selected when you ask Vinnu to use AI. Review your provider's privacy and pricing terms before connecting it.
