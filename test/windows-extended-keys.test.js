@@ -22,6 +22,21 @@ require.cache[koffi] = {
   exports: { load: () => user32 },
 };
 const driver = require("../app/native");
+test("mouse sends complete click pairs, verified coordinates and signed wheel deltas", () => {
+  assert.throws(() => driver.click({}, "left", 1, { x: 1, y: 0 }), /off target/);
+  assert.equal(sent.length, 0);
+  driver.click({}, "left", 2, { x: 0, y: 0 });
+  const double = sent.shift();
+  assert.equal(double.length, 160);
+  assert.deepEqual([0,1,2,3].map(i => double.readUInt32LE(40*i+20)), [2,4,2,4]);
+  driver.click({}, "right", 1);
+  const right = sent.shift();
+  assert.deepEqual([right.readUInt32LE(20), right.readUInt32LE(60)], [8,16]);
+  driver.scroll(120);
+  const wheel = sent.shift();
+  assert.equal(wheel.readUInt32LE(20), 2048);
+  assert.equal(wheel.readInt32LE(16), -120);
+});
 const events = () =>
   sent
     .splice(0)

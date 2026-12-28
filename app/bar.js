@@ -47,7 +47,7 @@ function wantedWidth() {
   if (mode === "listening" && !said && !muted) return 190;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
-  const extra = { listening: 180, paused: 88 + $("carry").offsetWidth };
+  const extra = { listening: 180, paused: 122 + $("carry").offsetWidth };
   return Math.min(
     400,
     Math.max(
@@ -125,7 +125,7 @@ function refresh() {
   $("carry").hidden = mode !== "paused";
   $("mark").hidden = !["working", "done"].includes(mode);
   $("mark").className = "st " + (mode === "done" ? "ok" : "go");
-  $("stop").hidden = !(running || recording);
+  $("stop").hidden = !(running || recording || mode === "paused");
   // Typing works without a microphone. The button then sends what's written.
   const voiceOff = prefs?.wayland || prefs?.voice === false;
   $("go").hidden =
@@ -377,7 +377,7 @@ function reset() {
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   voice = audioReady = busy = muted = false;
-  if (!["idle", "done", "paused"].includes(mode)) show("idle");
+  if (!["idle", "done"].includes(mode)) show("idle");
   refresh();
 }
 async function startVoice(automatic) {
@@ -514,7 +514,7 @@ async function beginVoice(automatic = false) {
 $("stop").onclick = () => sky.send("stop");
 $("carry").onclick = () => sky.send("next", "carry");
 document.onkeydown = (e) => {
-  if (e.isComposing || e.key !== "Escape") return;
+  if (busy || voice || e.isComposing || e.key !== "Escape") return;
   if (!$("settings").hidden) settingsBack();
   else if (!$("sheet").hidden) {
     const { kind } = $("sheet").dataset;
@@ -543,7 +543,11 @@ function capture() {
     video.srcObject = s;
     await video.play();
   })();
-  return opening;
+  return opening.catch((error) => {
+    // A failed permission request must not poison subsequent attempts.
+    if (v === displayVersion) releaseDisplay();
+    throw error;
+  });
 }
 const frameCanvas = document.createElement("canvas");
 async function media(kind, arg, fresh = false) {
@@ -572,9 +576,12 @@ async function media(kind, arg, fresh = false) {
         if (current.state === "recording") current.stop();
       }, arg * 1000);
     });
+    if (!blob.size) throw Error("The recording was empty. Try again.");
     return blob.arrayBuffer();
   }
   const { videoWidth: w, videoHeight: h } = video;
+  if (!w || !h || video.readyState < 2)
+    throw Error("No screen frame available. Check screen sharing.");
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
   const r = kind === "crop" ? arg : { x: 0, y: 0, w: 1000, h: 1000 };
   const scale = kind === "crop" ? 1 : Math.min(1, 1440 / Math.max(w, h));

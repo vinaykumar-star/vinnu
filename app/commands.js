@@ -182,7 +182,7 @@ function normalizeShortcut(value) {
 // Workflows also accept these prefixes but their values are case-sensitive.
 function withoutCommandPrefix(input) {
   return input
-    .replace(/^(?:hey,?\s+)?open\s*sky,?\s+/i, "")
+    .replace(/^(?:hey,?\s+)?(?:open\s*sky|vinnu),?\s+/i, "")
     .replace(/^(?:please,?\s+)?(?:can|could)\s+you\s+/i, "")
     .replace(/^please,?\s+/i, "");
 }
@@ -321,7 +321,7 @@ function local(input, language, platform = process.platform) {
     if (chordOnly.test(press)) return { action: "press", text: press };
   }
   if (text === "click") return { action: "click" };
-  const record = /^record (\d+)(?: seconds?)?$/.exec(text);
+  const record = /^record (?:(?:(?:my|the) )?screen )?(?:for )?(\d+)(?: (?:seconds?|secs?))?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
   return quickCommand(input, language);
 }
@@ -505,7 +505,7 @@ const tool = {
             },
             seconds: {
               type: "number",
-              description: "Recording length, 1–15 seconds",
+              description: "Recording length, 1–60 seconds",
             },
             effect: {
               type: "string",
@@ -622,9 +622,9 @@ function validate(steps, desktopTools = false) {
       throw Error("Invalid scroll amount");
     if (
       a === "record" &&
-      (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 15)
+      (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 60)
     )
-      throw Error("Record 1–15 seconds");
+      throw Error("Record 1–60 seconds");
     if (
       ["move", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||

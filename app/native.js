@@ -88,6 +88,7 @@ function quartz() {
     release(e);
   };
   return {
+    escapeHeld: () => keyState(1, keys.escape[0]),
     typing: () => idle(1, 10) < 0.032,
     pressing: () => [0, 1, 2, 3, 4].some((button) => buttonState(1, button)),
     spaceKey: () => ({
@@ -139,9 +140,6 @@ function quartz() {
 function windows() {
   const lib = ffi.load("user32.dll");
   const move = lib.func("int SetCursorPos(int, int)");
-  const mouse = lib.func(
-    "void mouse_event(uint32_t, uint32_t, uint32_t, uint32_t, uintptr_t)",
-  );
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const windowAt = lib.func("void *WindowFromPoint(int64_t)");
@@ -216,6 +214,25 @@ function windows() {
     () => (lastInput(info) ? (tick() - info.readUInt32LE(4)) >>> 0 : 0),
     () => (lastInput(info) ? info.readUInt32LE(4) : null),
   );
+  // While the desktop owns Escape it is a shortcut, never typing.
+  // Headless callers continue to see all held keys.
+  let captureEscape = false;
+  const inputState = (vk) => vk === 27 && captureEscape ? 0 : held(vk);
+  function mouse(events) {
+    // x64 INPUT contains MOUSEINPUT at offset 8. Send down/up together
+    // so another pointer event cannot interleave the halves of a click.
+    const data = Buffer.alloc(events.length * 40);
+    for (const [i, [flags, delta = 0]] of events.entries()) {
+      data.writeInt32LE(delta, i * 40 + 16);
+      data.writeUInt32LE(flags, i * 40 + 20);
+    }
+    const sent = send(events.length, data, 40);
+    if (sent !== events.length) {
+      if (sent % 2 && events.length > 1)
+        send(1, data.subarray(sent * 40), 40);
+      throw Error("Windows blocked mouse input to this window.");
+    }
+  }
   // Page Up through the arrows and Delete share scan codes with the keypad.
   // Without the extended flag, Num Lock makes Windows release Shift around them.
   const extended = new Set([33, 34, 35, 36, 37, 38, 39, 40, 46]);
@@ -238,26 +255,31 @@ function windows() {
     focusedControl,
     isWindow: lib.func("int IsWindow(void *)"),
     focus,
-    typing: () => windowsTyping(held),
+    escapeHeld: () => held(27) < 0,
+    captureEscape: (active) => { captureEscape = active; },
+    typing: () => windowsTyping(inputState),
     pressing: () => [1, 2, 4, 5, 6].some((button) => held(button) < 0),
     spaceKey: windowsSpaceKey(held),
     enterHeld: () => held(13) < 0,
-    waitForApprovalRelease: (options) => waitForApprovalRelease(held, options),
-    waitForEnterRelease: (options) => waitForEnterRelease(held, options),
+    waitForApprovalRelease: (options) => waitForApprovalRelease(inputState, options),
+    waitForEnterRelease: (options) => waitForEnterRelease(inputState, options),
     move: (p) =>
       held.pointerInput(() => {
         if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
       }),
-    click(p, button, count) {
+    click(p, button, count, expected) {
       held.pointerInput(() => {
-        const flag = button === "right" ? 8 : 2;
-        for (let i = 0; i < count; i++) {
-          mouse(flag, 0, 0, 0, 0);
-          mouse(flag * 2, 0, 0, 0, 0);
+        if (expected) {
+          const point = pointerPosition();
+          if (point.x !== expected.x || point.y !== expected.y)
+            throw Error("Paused · The pointer moved off target");
         }
+        const flag = button === "right" ? 8 : 2;
+        const pair = [[flag], [flag * 2]];
+        mouse(count === 2 ? [...pair, ...pair] : pair);
       });
     },
-    scroll: (dy) => held.pointerInput(() => mouse(2048, 0, 0, -dy >>> 0, 0)),
+    scroll: (dy) => held.pointerInput(() => mouse([[2048, -dy]])),
     key: (code, down) => key(code, down),
     type(value) {
       const text = String(value).replace(/\r\n?/g, "\n");

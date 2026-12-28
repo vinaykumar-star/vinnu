@@ -1,3 +1,43 @@
+// Global shortcuts can repeat while a key is held. On Windows and macOS
+// require a release between taps. Poll only for Escape, and only while active.
+function escapeShortcut(shortcuts, driver, pause, now = () => performance.now()) {
+  let first, held = false, watching = false, registered = false, timer;
+  function tap() {
+    if (!watching || held) return;
+    held = !!driver.escapeHeld?.();
+    const time = now();
+    if (first != null && time - first <= 1000) {
+      first = undefined;
+      pause();
+    } else first = time;
+  }
+  function sample() {
+    if (!driver.escapeHeld()) held = false;
+    else if (!registered) tap();
+  }
+  return {
+    start() {
+      if (watching) return;
+      watching = true;
+      registered = shortcuts.isRegistered("Escape") ||
+        shortcuts.register("Escape", tap);
+      driver.captureEscape?.(true);
+      if (driver.escapeHeld) timer = setInterval(sample, 12);
+    },
+    reset() {
+      first = undefined;
+    },
+    stop() {
+      watching = held = false;
+      first = undefined;
+      clearInterval(timer);
+      driver.captureEscape?.(false);
+      if (registered) shortcuts.unregister("Escape");
+      registered = false;
+    },
+  };
+}
+
 // Distances use the logical screen coordinates reported by the desktop.
 const limits = { sensitive: 5, standard: 10, controller: 16 };
 function pointerMode(value, platform = process.platform) {
@@ -144,7 +184,7 @@ async function waitForWindow(active, expected, check, delay) {
 // receiving window time to process each code point, including surrogate pairs.
 // The caller must supply the window selected before any approval wait.
 async function typeWindowsText(text, driver, check, delay, target) {
-  for (const character of text) {
+  for (const character of text.replace(/\r\n?/g, "\n")) {
     await check();
     if (!target || driver.active() !== target)
       throw Object.assign(Error("Paused · The target changed. Ask again."), {
@@ -207,6 +247,7 @@ function displayMoved(changedMetrics) {
 }
 
 module.exports = {
+  escapeShortcut,
   displayMoved,
   filterIdleKeyState,
   pointerMode,

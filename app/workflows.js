@@ -158,7 +158,7 @@ async function replay(steps, { guard, run }) {
     if (step.action === "label") return step;
     const frame = await guard.read();
     signal.throwIfAborted();
-    if (!frame) throw Error("No current screen. Paused.");
+    if (!frame) throw Error("No current screen.");
     await guard.observe(frame);
     signal.throwIfAborted();
     if (named || expectedWindow) {
@@ -182,7 +182,7 @@ async function replay(steps, { guard, run }) {
   });
   signal.throwIfAborted();
   return guard.unverified
-    ? "No visible change. Workflow paused."
+    ? "No visible change. Workflow stopped."
     : "Workflow complete";
 }
 

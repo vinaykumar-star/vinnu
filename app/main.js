@@ -209,7 +209,7 @@ const { Login, LOGIN_FLAG } = require("./login");
 const {
   pointerMode,
   movedDuringAction,
-  watchSettling,
+  escapeShortcut,
   alignWindowsPointer,
   waitForWindow,
   typeWindowsText,
@@ -308,8 +308,6 @@ let bar,
   busy = false,
   epoch = 0,
   previous,
-  escapeTime = 0,
-  escapeTimer,
   idleTimer,
   clearMarks,
   stopActiveWatch;
@@ -378,7 +376,7 @@ const ui = (name, data) => {
             ? "Check Vinnu at the top of the screen"
             : "Check the floating bar",
           missed: "Try again",
-          paused: "Paused for review",
+          paused: "Paused · Choose Carry on in the floating bar",
         }[data.kind] || "Response available",
       );
   }
@@ -478,25 +476,15 @@ function problem(message) {
     if (!answered || answered.why === "stop") return;
     return end("notice", unanswered(answered.why, answered.effect, tr));
   }
-  if (original === "Paused · You took control")
-    return end("paused", tr("Paused. You took over."));
-  // There is nothing to carry on, set up or switch to in local-only mode.
-  if (waylandOnly)
+  // Legacy provider and guard errors use "Paused" internally. A blocked
+  // action has ended, and must not look like a resumable keyboard pause.
+  if (/^Paused\b/.test(original) || original === "Cancelled")
     return end("notice", {
-      title: tr(
-        original.startsWith("Paused · ") ? "Paused" : "That didn’t work",
-      ),
-      text: original.startsWith("Paused · ")
-        ? tr(message).replace(/^[^·]+· /, "")
-        : tr(message),
+      title: tr("Action stopped"),
+      text: original === "Paused · You took control"
+        ? tr("Input changed during the action. Check the target and try again.")
+        : tr(message).replace(/^[^·]+· |^Paused[. ]*/, ""),
       right: { label: tr("OK"), act: "dismiss" },
-    });
-  if (original.startsWith("Paused · ") || original === "Cancelled")
-    return end("notice", {
-      title: tr("Paused"),
-      text: tr(message).replace(/^[^·]+· /, ""),
-      left: { label: tr("Stop"), act: "dismiss" },
-      right: { label: tr("Carry on"), act: "carry" },
     });
   end(
     "notice",
@@ -671,7 +659,7 @@ const numbers = new Numbers({
   hide: clearOverlay,
   click: (step) => act([step]),
   expire: () => {
-    if (!busy && !voice) globalShortcut.unregister("Escape");
+    if (!busy && !voice) escape.stop();
     if (!busy) end("note", tr("Numbers hidden."));
   },
 });
@@ -1287,26 +1275,25 @@ async function release() {
   bar.blur();
   if (previous) driver.focus?.(previous);
 }
-function watchEscape() {
-  if (!globalShortcut.isRegistered("Escape"))
-    globalShortcut.register("Escape", () => {
-      const now = Date.now();
-      if (now - escapeTime < 1000) {
-        stop();
-        bar.hide();
-      } else {
-        stop();
-        watchEscape();
-        clearTimeout(escapeTimer);
-        escapeTimer = setTimeout(() => {
-          if (!busy && !voice && !numbers.active)
-            globalShortcut.unregister("Escape");
-        }, 1050);
-        end("note", tr("Stopped. Press Esc again to hide."));
-      }
-      escapeTime = now;
-    });
-}
+// Use one gesture across the dashboard, floating bar and active application.
+// A local typing command can wait at the next character and recheck focus.
+// Other tasks invalidate their pending actions and re-observe on Carry on.
+let typingEpoch, typingPause;
+const escape = escapeShortcut(globalShortcut, driver, () => {
+  if (!busy && !voice && !numbers.active && !chainTimer && !reviewing()) return;
+  if (typingPause) return;
+  if (typingEpoch === epoch) {
+    typingPause = Promise.withResolvers();
+    visibility?.restore();
+    ui("release");
+  } else {
+    if (voice) request = busy ? asked : "";
+    stop();
+  }
+  if (bar && !bar.isDestroyed() && !bar.isVisible()) bar.showInactive();
+  end("paused", tr("Paused"));
+});
+const watchEscape = escape.start;
 function clearOverlay() {
   clearTimeout(clearMarks);
   if (overlay && !overlay.isDestroyed()) {
@@ -1315,13 +1302,15 @@ function clearOverlay() {
   }
 }
 function cancel() {
+  escape.reset();
+  typingPause?.resolve();
+  typingPause = typingEpoch = undefined;
   shadow?.clear();
   attempts.clear();
   if (planProgress) showPlan(null);
   memoryInput = "";
   // Whisper interrupts at speech onset, before we know the next command.
   guard.reset(numbers.active || !!choice.task);
-  disarm();
   epoch++;
   ui("cancel");
   if (!numbers.active) clearOverlay();
@@ -1337,7 +1326,6 @@ function stop(message = "") {
   numbers.clear();
   shortcuts.reset();
   clearTimeout(idleTimer);
-  clearTimeout(escapeTimer);
   cancel();
   live?.close();
   live = null;
@@ -1357,7 +1345,7 @@ function stop(message = "") {
   }
   visibility?.restore();
   presence?.setToolTip("Vinnu");
-  globalShortcut.unregister("Escape");
+  escape.stop();
   ui("reset");
   if (message) problem(message);
 }
@@ -1392,7 +1380,6 @@ function finish(message, kind = "done") {
   guard.reset(numbers.active || !!choice.task);
   visibility?.restore();
   presence?.setToolTip(voice ? listeningTip() : "Vinnu");
-  disarm();
   busy = false;
   end(kind, message);
   if (kind === "reply" || kind === "done") hub?.speakReply(message);
@@ -1404,7 +1391,7 @@ function finish(message, kind = "done") {
   } else if (chain.length) dropChain();
   ui("busy", false);
   if (!voice) {
-    if (!numbers.active && !chainTimer) globalShortcut.unregister("Escape");
+    if (!numbers.active && !chainTimer) escape.stop();
     ui("release");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -1413,47 +1400,8 @@ function finish(message, kind = "done") {
     }, 90000);
   }
 }
-// Only monitor physical input while a model is deciding what to do.
 const cursor = () =>
   compositor ? driver.cursor() : screen.getCursorScreenPoint();
-let monitor,
-  // A click on the bar leaves a hand on the mouse. It may still drift away
-  // from the button before the model has decided anything.
-  settleUntil = 0;
-const settleAfterBarClick = () => {
-  settleUntil = performance.now() + 350;
-};
-function disarm() {
-  clearInterval(monitor);
-  monitor = null;
-}
-function arm() {
-  disarm();
-  const moved = watchSettling(config.pointerMode, settleUntil);
-  let reading = false;
-  const id = (monitor = setInterval(
-    async () => {
-      if (reading) return;
-      reading = true;
-      let current;
-      try {
-        current = await cursor();
-      } catch (e) {
-        if (id === monitor) stop(e.message);
-        return;
-      } finally {
-        reading = false;
-      }
-      if (id !== monitor) return;
-      if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
-        live?.interrupt();
-        finish(tr("Paused. You took over."), "paused");
-      }
-    },
-    driver.hypr ? 140 : 45,
-  ));
-}
 let requestId = 0;
 const requests = new Map();
 // Only the bar captures the screen. No other window may hand in a picture.
@@ -1531,7 +1479,7 @@ async function grab(kind, arg) {
     const id = ++requestId;
     const timer = setTimeout(
       () => requests.get(id)?.(null, "Screen capture timed out."),
-      25000,
+      25000 + (kind === "record" ? arg * 1000 : 0),
     );
     requests.set(id, (value, error) => {
       clearTimeout(timer);
@@ -2100,7 +2048,6 @@ async function keyboardTarget(signal, expected, check) {
   return target;
 }
 async function execute(steps, localOnly, resolveStep, expectedWindow) {
-  disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
   const { signal } = guard;
@@ -2108,10 +2055,21 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
+  let trackPointer = true;
   const check = async (reviewed = false) => {
     if (token !== epoch) throw Error("Cancelled");
+    // A brief key release (e.g. after submitting a command) is not a
+    // takeover. Never dispatch through a held modifier or a focus change.
+    if (process.platform === "win32" && driver.typing()) {
+      const active = driver.active?.();
+      for (let n = 0; n < 20 && driver.typing(); n++) {
+        await delay(20);
+        if (token !== epoch) throw Error("Cancelled");
+        if (active !== driver.active?.()) throw new Changed();
+      }
+    }
     const current = await cursor();
-    if (reviewed) last = current;
+    if (reviewed || !trackPointer) last = current;
     if (token !== epoch) throw Error("Cancelled");
     if (
       movedDuringAction(mode, last, current) ||
@@ -2127,6 +2085,10 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
   let retriedIndex = -1;
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
+    // Pure keyboard and capture steps do not aim at the pointer. Keep the
+    // original anchor for workflows and any step that depends on a point.
+    trackPointer = !!resolveStep || process.platform !== "win32" ||
+      !["type", "press", "wait", "record", "save_screenshot", "copy_region"].includes(step.action);
     let approved = false;
     let s = retryClick || step;
     const retargeted = !!retryClick;
@@ -2415,6 +2377,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
         if (process.platform === "win32") {
           if (!driver.active())
             await waitForWindow(driver.active, target, check, delay);
+          signal.throwIfAborted();
           if (
             driver.active() !== target ||
             (field && driver.focusedControl() !== field)
@@ -2516,7 +2479,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
                 driver.move({ x, y });
               }
               inputSent = true;
-              driver.click(last, "left", 1);
+              driver.click(last, "left", 1, mac ? undefined : { x, y });
             },
           };
           if (a === "browser_reload") result = await clickReload(context);
@@ -2971,11 +2934,10 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
           const current = await check();
           if (
             driver.pressing?.() ||
-            current.x !== start.x ||
-            current.y !== start.y
+            movedDuringAction(mode, start, current)
           )
             throw Error("Paused · You took control");
-          home = start;
+          home = current;
           last = p;
           await driver.move(mac ? p : screen.dipToScreenPoint(p));
         } else {
@@ -3083,6 +3045,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
           last,
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
+          process.platform === "win32" ? screen.dipToScreenPoint(last) : undefined,
         );
         const clicked = last;
         if (home) {
@@ -3143,7 +3106,7 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
         const sendEscape =
           s.text.trim().toLowerCase() === "escape" &&
           globalShortcut.isRegistered("Escape");
-        if (sendEscape) globalShortcut.unregister("Escape");
+        if (sendEscape) escape.stop();
         try {
           await ownKeys(() => driver.press(s.text, signal));
         } finally {
@@ -3165,19 +3128,31 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
             await delay(250);
           },
         });
-      else if (a === "type" && process.platform === "win32")
-        await ownKeys(() =>
-          typeWindowsText(
-            s.text,
-            driver,
-            checkKeys,
-            (ms) => {
-              if (!localOnly && token === epoch) live?.typingPause?.(ms);
-              return delay(ms);
-            },
-            target,
-          ),
-        );
+      else if (a === "type" && process.platform === "win32") {
+        const checkpoint = async () => {
+          if (typingEpoch === token && typingPause) await typingPause.promise;
+          signal.throwIfAborted();
+          await checkKeys();
+        };
+        if (localOnly && !voice && !resolveStep) typingEpoch = token;
+        try {
+          await ownKeys(() =>
+            typeWindowsText(
+              s.text,
+              driver,
+              checkpoint,
+              (ms) => {
+                if (!localOnly && token === epoch) live?.typingPause?.(ms);
+                return delay(ms);
+              },
+              target,
+            ),
+          );
+          if (typingEpoch === token && typingPause) await checkpoint();
+        } finally {
+          if (typingEpoch === token) typingEpoch = undefined;
+        }
+      }
       else if (a === "type") {
         for (const chunk of linux && !driver.gnome
           ? [s.text]
@@ -3366,7 +3341,7 @@ async function recoverChange(
   );
 }
 const handsFree =
-  "Hands-free mode. Carry out the user's requested steps without routine approval questions or narration. If a step fails, inspect the new screenshot and try a different visible control when safe. Never guess another app, site, file or window. If the goal is ambiguous, a required detail is missing or you remain blocked, ask one short question that will let you continue. Stop at once when the user says stop, presses Esc or takes over the mouse or keyboard.";
+  "Hands-free mode. Carry out the user's requested steps without routine approval questions or narration. If a step fails, inspect the new screenshot and try a different visible control when safe. Never guess another app, site, file or window. If the goal is ambiguous, a required detail is missing or you remain blocked, ask one short question that will let you continue. Stop at once when the user says stop or presses Esc twice.";
 // Hinglish is shown in Latin letters, even when speech comes back in Devanagari.
 const latin = (text) =>
   languageCode(config.language) === "hi-Latn" ? romanize(text) : text;
@@ -3613,7 +3588,7 @@ function connect(voiceSession = false) {
     },
     // After doing something, a few words are enough. An answer stays open.
     done: (message, outcome) =>
-      message.startsWith("Paused · ")
+      /^Paused\b/.test(message)
         ? stop(message)
         : finish(
             latin(tr(message)),
@@ -3651,7 +3626,8 @@ function connect(voiceSession = false) {
         ? frame
         : "";
     },
-    arm,
+    // Providers signal model waits here. Only check input at dispatch.
+    arm() {},
   }));
 }
 ipcMain.handle("settings", (event) => {
@@ -4013,7 +3989,6 @@ ipcMain.on("command", (event, input) => {
   if (!input.trim()) return;
   if (waylandOnly) return waylandCommand(event, input);
   request = input;
-  settleAfterBarClick();
   return submitBar(input).catch((err) => {
     console.error("Command failed", err?.name);
     stop("Command failed. Try again.");
@@ -4047,10 +4022,21 @@ ipcMain.on("next", (event, act) => {
   }
   if (act === "listen") return ui("listen");
   if (act !== "retry" && act !== "carry") return;
+  if (act === "carry" && typingPause) {
+    const paused = typingPause;
+    return release().then(() => {
+      if (paused !== typingPause) return;
+      typingPause = undefined;
+      status(doing({ action: "type" }));
+      paused.resolve();
+    }).catch((error) => {
+      if (paused === typingPause) stop(error.message);
+    });
+  }
+  if (busy || reviewing()) return;
   // The microphone may still be streaming after a manual pause. Relinquish
   // focus from the Carry on button and listen for a fresh voice instruction.
   if (!request && voice) {
-    if (busy || reviewing()) return;
     const token = epoch;
     return release()
       .then(() => {
@@ -4069,7 +4055,6 @@ ipcMain.on("next", (event, act) => {
   if (!request) return ui("listen");
   const local =
     shortcuts.match(request, config.language) || isWorkflow(request);
-  settleAfterBarClick();
   run(
     act === "retry" || local
       ? request
@@ -4127,7 +4112,7 @@ function scheduleNext(after, ms) {
       if (id === chainId) stop("Could not continue this command.");
     } finally {
       if (!chainTimer && !numbers.active && !busy && !voice)
-        globalShortcut.unregister("Escape");
+        escape.stop();
     }
   }, ms);
 }
@@ -4332,7 +4317,6 @@ async function run(input, after) {
       }
     } else {
       if (target) {
-        arm();
         status(tr("Looking at your screen"));
       }
       if (await guard.point(input, config.language)) {
@@ -4395,11 +4379,10 @@ function cleanup() {
   numbers.clear();
   guard.reset();
   epoch++;
-  disarm();
+  escape.stop();
   stopActiveWatch?.();
   stopActiveWatch = null;
   clearTimeout(idleTimer);
-  clearTimeout(escapeTimer);
   clearTimeout(clearMarks);
   updates.schedule(false);
   driver.close?.();
@@ -4871,7 +4854,6 @@ else
               previous = driver.active?.();
               ui("prepare");
               request = text;
-              settleAfterBarClick();
               await run(text);
               return;
             }
@@ -4880,7 +4862,6 @@ else
             if (op === "voice") ui("listen");
             else if (op === "send") {
               request = text;
-              settleAfterBarClick();
               await run(text);
             }
           },

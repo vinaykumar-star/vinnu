@@ -225,7 +225,7 @@ test("a failed check or unverified action skips remaining inputs", async (t) => 
       return action;
     });
   };
-  assert.match(await run("run workflow inspect"), /paused/);
+  assert.match(await run("run workflow inspect"), /Workflow stopped/);
   assert.deepEqual(actions, [{ action: "press", text: "ctrl+tab" }]);
 });
 

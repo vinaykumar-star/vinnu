@@ -25,6 +25,14 @@ npm start
 
 Add your own provider key in **Connections** to use AI features. Local commands work without a key. The app does not include paid API access.
 
+## Desktop controls
+
+Press **Esc twice within one second** during a task to pause. Choose **Carry on** in the floating bar to continue, or **Stop** to cancel. Moving the mouse while the assistant thinks no longer pauses the task. Keep the target window in front during input. Vinnu can still refuse an action when the target changes, Windows blocks input or approval is required.
+
+On Windows, a paused local typing command resumes at the next character if the original window and field still have focus. For other commands, Carry on can restart the request. Check any changes already made before resuming.
+
+Try **Hey Vinnu, show numbers**, **click 3**, **press Ctrl+L**, or **record my screen for 30 seconds**. Recordings capture the primary display without audio for 1–60 seconds and save a WebM in Videos on Windows. Screen-based AI tasks use screenshots and your configured provider.
+
 ## Build
 
 ```bash

@@ -221,8 +221,8 @@ function paint(d) {
     "Saved screenshots and chosen files appear here until you clear them or quit.";
   $("routineInfo").textContent =
     d.review === "never"
-      ? "Hands-free is on. Screenshot-only matches still require confirmation. Press Esc to stop."
-      : "Vinnu asks before some actions. Press Esc to stop.";
+      ? "Hands-free is on. Screenshot-only matches still require confirmation. Press Esc twice to pause."
+      : "Vinnu asks before some actions. Press Esc twice to pause.";
   $("analyticsCard").hidden = !d.analyticsSupported;
   $("analytics").checked = !!d.analyticsEnabled;
   current = d;
@@ -523,9 +523,6 @@ document.querySelector("form").onsubmit = async (e) => {
   const v = $("prompt").value;
   if (v.trim() && (await action("send", v)) && $("prompt").value === v)
     $("prompt").value = "";
-};
-document.onkeydown = (e) => {
-  if (e.key === "Escape" && !dialog.open) action("stop");
 };
 const studioAction = (op, data = {}) => action("studio", { op, ...data });
 function jobHint() {

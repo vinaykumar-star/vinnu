@@ -821,7 +821,7 @@ class Guard {
       signal.throwIfAborted();
       const frame = await this.read();
       signal.throwIfAborted();
-      if (!frame) throw Error("No current screen. Paused.");
+      if (!frame) throw Error("No current screen.");
       return frame;
     };
     const local =

@@ -472,10 +472,10 @@ const pages = {
         tr("How Vinnu should work with you"),
       ),
       row(
-        tr("Pause when I move the mouse"),
+        tr("Pointer sensitivity during actions"),
         "",
         segments(
-          tr("Pause when I move the mouse"),
+          tr("Pointer sensitivity during actions"),
           [
             ["sensitive", tr("Easily")],
             ["standard", tr("Normal")],

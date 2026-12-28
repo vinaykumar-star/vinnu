@@ -29,7 +29,11 @@ function desktop(platform, reviewMode) {
     electron: {
       app: { requestSingleInstanceLock: () => false, quit() {}, on() {} },
       ipcMain,
-      globalShortcut: { unregister() {} },
+      globalShortcut: {
+        isRegistered: () => !!state.escape,
+        register(_, handler) { state.escape = handler; return true; },
+        unregister() { state.escape = null; },
+      },
       screen: {
         getPrimaryDisplay: () => ({ bounds }),
         getCursorScreenPoint: () => ({ x: state.x, y: state.y ?? 500 }),
@@ -64,7 +68,10 @@ function desktop(platform, reviewMode) {
   const boot = compileFunction(
     readFileSync(filename, "utf8") +
       `\nconfig = { reviewMode: ${JSON.stringify(reviewMode)} };
-      bar = { isDestroyed: () => false, isFocused: () => false, webContents: { send() {} } };
+      bar = { isDestroyed: () => false, isFocused: () => false, isVisible: () => true,
+        webContents: { send(channel, event, data) {
+          if (event === "end") state.end = data;
+        } } };
       visibility = { park: () => false, restore() {} };
       guard.read = async () => {
         state.reads = (state.reads || 0) + 1;
@@ -73,6 +80,8 @@ function desktop(platform, reviewMode) {
       guard.delay = async () => {};
       return {
         act,
+        start() { busy = true; watchEscape(); },
+        carry() { return ipcMain.emit("next", { sender: bar.webContents }, "carry"); },
         performDesktop,
         followUp: () => shortcuts.peek("thoda aur","auto"),
         smartMouse(value){config.smartMouse=value;},
@@ -103,6 +112,47 @@ function desktop(platform, reviewMode) {
 
 const type = { action: "type", text: "hello", effect: "none" };
 const click = { action: "click", x: 500, y: 500, effect: "none" };
+
+test("Windows typing ignores drift and one Escape, two taps wait for Carry on without repeating text", async () => {
+  const desk = desktop("win32", "never");
+  const paused = Promise.withResolvers();
+  desk.start();
+  let written = "";
+  desk.driver.type = (value) => {
+    written += value;
+    desk.x += 90;
+    if (written.length === 1) desk.escape();
+    if (written.length === 2) {
+      desk.escape();
+      paused.resolve();
+    }
+  };
+  const task = desk.act([type], true);
+  await Promise.race([paused.promise, task]);
+  await new Promise(setImmediate);
+  assert.equal(desk.end?.kind, "paused");
+  assert.equal(written, "he");
+  desk.carry();
+  await task;
+  assert.equal(written, "hello");
+});
+
+test("a focus change during a typing pause cannot redirect the remaining text", async () => {
+  const desk = desktop("win32", "never");
+  desk.start();
+  let written = "";
+  desk.driver.type = (value) => {
+    written += value;
+    desk.escape();
+    desk.escape();
+  };
+  const task = desk.act([type], true);
+  await new Promise(setImmediate);
+  desk.focus = "another app";
+  desk.carry();
+  await task;
+  assert.equal(written, "h");
+});
 
 test("a lost window reports back to the model instead of pausing", async () => {
   const desk = desktop("win32", "matters");

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   displayMoved,
+  escapeShortcut,
   pointerMode,
   movedDuringAction,
   watchMovement,
@@ -15,6 +16,36 @@ const {
 } = require("../app/input-guard");
 
 const point = (x, y = 0) => ({ x, y });
+test("Escape needs two distinct taps in a second, within the same task", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let down = false, time = 0, pauses = 0, tap;
+  const shortcut = escapeShortcut({
+    isRegistered: () => false,
+    register(_, handler) { tap = handler; return true; },
+    unregister() {},
+  }, { escapeHeld: () => down }, () => pauses++, () => time);
+  shortcut.start();
+  down = true;
+  tap();
+  time = 400;
+  tap();
+  assert.equal(pauses, 0);
+  down = false;
+  t.mock.timers.tick(20);
+  time = 1200;
+  tap();
+  shortcut.reset();
+  time = 1300;
+  tap();
+  assert.equal(pauses, 0);
+  time = 1600;
+  tap();
+  assert.equal(pauses, 1);
+  shortcut.stop();
+  tap();
+  tap();
+  assert.equal(pauses, 1);
+});
 test("stale Windows state never masks fresh typing, stop, mouse or modifier keys", () => {
   const down = new Set([65]);
   let idle = 132000;

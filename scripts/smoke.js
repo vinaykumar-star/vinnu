@@ -785,9 +785,8 @@ app
             await check('said === "Working"');
             secondLaunch([], false);
             assert(bar.isFocused());
-            await check(
-              'mode === "paused" && said === "Paused. You took over."',
-            );
+            await wait(150);
+            assert.notEqual(await run("mode"), "paused");
           } finally {
             bar.blur = blur;
             driver.press = press;
@@ -873,11 +872,13 @@ app
       offset = 17;
       items = null;
       await send("screenshot");
-      await check('mode==="paused" && said==="Paused. You took over."');
-      assert.equal(items, null);
-      console.log(
-        "Controller drift accepted and deliberate takeover stopped input",
-      );
+      if (process.platform === "win32") {
+        await check('said==="Screenshot copied"');
+        assert(items);
+      } else {
+        await check('$("sheet").innerText.includes("Action stopped") && !busy');
+        assert.equal(items, null);
+      }
       await require("./smoke-workflows")({ bar, driver, send, check });
     } finally {
       screen.getCursorScreenPoint = originalCursor;

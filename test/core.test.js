@@ -60,6 +60,15 @@ test("fast path uses exact commands and preserves literal content", () => {
   assert.equal(local("open mail and find lunch"), undefined);
   assert.equal(local("open constructor"), undefined);
 });
+test("screen recording requires a duration and accepts explicit requests up to a minute", () => {
+  for (const text of ["record 60", "record my screen for 60 seconds", "Hey Vinnu, record the screen for 60 secs"]) {
+    const step = local(text);
+    assert.deepEqual(step, { action: "record", seconds: 60 });
+    validate([step]);
+  }
+  assert.equal(local("don't record my screen for 20 seconds"), undefined);
+  assert.throws(() => validate([local("record 0")]));
+});
 test("reject malformed actions before executing a batch", () => {
   for (const step of [
     { action: "shell" },
@@ -69,7 +78,7 @@ test("reject malformed actions before executing a batch", () => {
     { action: "box", x: 900, y: 30, w: 200, h: 5 },
     { action: "type", text: "" },
     { action: "scroll", dy: Infinity },
-    { action: "record", seconds: 60 },
+    { action: "record", seconds: 61 },
   ])
     assert.throws(() => validate([{ action: "click" }, step]));
   validate([local("screenshot"), local("record 3")]);

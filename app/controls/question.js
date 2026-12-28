@@ -165,7 +165,7 @@ function question(
       : tr("Click Allow to continue. Voice can’t approve this.")
     : spoken
       ? tr("Say “Allow” or “{no}”", { no })
-      : keys && tr("{keys} allows. Esc cancels.", { keys });
+      : keys && tr("{keys} allows. Press Esc twice to pause.", { keys });
   return { title, details, no, yes: tr("Allow"), how, spoken, click };
 }
 module.exports = { question, visible, keyNames };
